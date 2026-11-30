@@ -1,4 +1,5 @@
-//! JPEG XL: metadata from the file's boxes and header, and decoding for previews.
+//! JPEG XL: metadata from the file's boxes and header, and decoding for PixelG's
+//! previews (browsers show JPEG XL themselves).
 //!
 //! A JPEG XL file is either a bare codestream or an ISO-BMFF style container whose
 //! boxes hold the codestream (`jxlc`, or `jxlp` parts), EXIF (`Exif`), XMP (`xml `)
@@ -8,6 +9,7 @@
 use std::fs::File;
 use std::io::{BufReader, Read, Seek, SeekFrom};
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use anyhow::{Context, Result, bail};
 use jxl_oxide::{
@@ -19,6 +21,19 @@ const CONTAINER_SIGNATURE: &[u8] = b"\0\0\0\x0cJXL \r\n\x87\n";
 const MAX_METADATA_BYTES: u64 = 4 * 1024 * 1024;
 /// The image header sits near the start of the codestream; give up after this much.
 const MAX_HEADER_BYTES: usize = 4 * 1024 * 1024;
+
+/// Whether previews decode JPEG XL. Off on the server, which leaves JPEG XL to the
+/// browser (served as the original file); PixelG turns it on, Android having no JPEG XL
+/// decoder of its own.
+static DECODE: AtomicBool = AtomicBool::new(false);
+
+pub fn decodes() -> bool {
+    DECODE.load(Ordering::Relaxed)
+}
+
+pub fn decode_for_previews() {
+    DECODE.store(true, Ordering::Relaxed);
+}
 
 pub fn is_jxl(path: &Path) -> bool {
     path.extension()
@@ -305,7 +320,9 @@ mod tests {
             "a.jxl",
             include_bytes!("../tests/fixtures/decoder-panic.jxl"),
         );
-        assert!(crate::preview::render(&path, crate::preview::Variant::Thumb, 1).is_err());
+        assert!(
+            crate::preview::render_with(&path, crate::preview::Variant::Thumb, 1, true).is_err()
+        );
     }
 
     /// A 64×48 JPEG with EXIF (camera, date, GPS, orientation 6) transcoded losslessly.
@@ -324,11 +341,20 @@ mod tests {
         assert_eq!(info.orientation, None);
     }
 
+    /// The server serves JPEG XL as it is, for the browser to show.
+    #[test]
+    fn server_previews_are_the_original() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = write(dir.path(), "a.jxl", TRANSCODED);
+        let preview = crate::preview::render_with(&path, crate::preview::Variant::Thumb, 1, false);
+        assert!(preview.unwrap().is_none());
+    }
+
     #[test]
     fn transcoded_jpeg_preview_is_upright() {
         let dir = tempfile::tempdir().unwrap();
         let path = write(dir.path(), "a.jxl", TRANSCODED);
-        let jpeg = crate::preview::render(&path, crate::preview::Variant::Thumb, 1)
+        let jpeg = crate::preview::render_with(&path, crate::preview::Variant::Thumb, 1, true)
             .unwrap()
             .expect("always converted");
         let size = imagesize::blob_size(&jpeg).unwrap();

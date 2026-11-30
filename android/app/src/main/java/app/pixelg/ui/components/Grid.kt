@@ -101,6 +101,9 @@ fun ThumbImage(
     contentScale: ContentScale = ContentScale.Crop,
 ) {
     val bitmap by produceState(Thumbnails.cached(id, variant, trash, v), id, v, variant, trash) {
+        // A reused tile (a folder whose cover just changed to a newly found photo, say)
+        // still holds the previous picture: start from what's cached for this one.
+        value = Thumbnails.cached(id, variant, trash, v)
         // A photo that has only just been taken can still be being written when its
         // folder first shows it, and fail to decode: try again for a few seconds
         // rather than leave the tile (or the folder's cover) blank until it's reopened.

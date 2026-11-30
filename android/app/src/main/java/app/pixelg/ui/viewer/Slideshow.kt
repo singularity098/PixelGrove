@@ -191,7 +191,8 @@ fun SlideshowScreen() {
                 if (item.isVideo) {
                     VideoPlayer(item, playing = true, onEnded = { videoEnded = true })
                 } else {
-                    val bitmap by produceState<ImageBitmap?>(Thumbnails.cached(item.id, Thumbnails.LARGE, false, item.v), item.id) {
+                    val bitmap by produceState<ImageBitmap?>(Thumbnails.cached(item.id, Thumbnails.LARGE, false, item.v), item.id, item.v) {
+                        value = Thumbnails.cached(item.id, Thumbnails.LARGE, false, item.v)
                         if (value == null) value = Thumbnails.load(item.id, item.kind, Thumbnails.LARGE, false, item.v)
                     }
                     bitmap?.let { Image(it, item.name, Modifier.fillMaxSize(), contentScale = ContentScale.Fit) }

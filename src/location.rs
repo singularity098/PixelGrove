@@ -536,7 +536,7 @@ mod tests {
         assert_eq!(after.width, Some(48), "still a valid image");
         let path = dir.path().join("b.jxl");
         assert!(
-            crate::preview::render(&path, crate::preview::Variant::Thumb, 1)
+            crate::preview::render_with(&path, crate::preview::Variant::Thumb, 1, true)
                 .unwrap()
                 .is_some()
         );

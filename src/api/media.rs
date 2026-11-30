@@ -549,6 +549,25 @@ mod tests {
         );
     }
 
+    /// Browsers show JPEG XL themselves: its previews are the file, as it is.
+    #[tokio::test]
+    async fn jpeg_xl_previews_are_the_original() {
+        let app = TestApp::new();
+        let jxl = include_bytes!("../../tests/fixtures/transcoded.jxl");
+        app.write_media("trip/a.jxl", jxl);
+        app.scan();
+        let admin = app.setup_admin().await;
+        let id = app.media_id("a.jxl");
+        for variant in ["thumb", "large"] {
+            let preview = app
+                .get_raw(&format!("/api/media/{id}/preview/{variant}"), &admin, None)
+                .await;
+            assert_eq!(preview.status(), StatusCode::OK);
+            assert_eq!(preview.headers()["content-type"], "image/jxl");
+            assert_eq!(preview.headers()["content-length"], jxl.len().to_string());
+        }
+    }
+
     #[tokio::test]
     async fn media_outside_folder_limit_is_hidden() {
         let app = TestApp::new();

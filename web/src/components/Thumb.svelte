@@ -8,7 +8,14 @@
     alt = '',
     urls = libraryUrls,
   }: { media: Cover | null; alt?: string; urls?: MediaUrls } = $props();
-  let failed = $state(false);
+  // Failures belong to one image: a reused tile (a folder whose cover just changed to a
+  // newly found photo, say) tries its new picture.
+  const current = $derived(media ? `${media.id}:${media.v}` : '');
+  let failedFor = $state<string | null>(null);
+  const failed = $derived(failedFor === current);
+  function fail() {
+    failedFor = current;
+  }
 
   // Videos: a frame grabbed once the tile is near the screen (see lib/video.ts).
   const videoUrl = $derived(media?.kind === 'video' ? urls.file({ ...media, kind: 'video' }) : null);
@@ -32,7 +39,7 @@
         job = frameOf(url);
         job.promise.then((f) => {
           if (f) frame = f;
-          else failed = true;
+          else fail();
         });
         observer.disconnect();
       },
@@ -59,7 +66,7 @@
     <div class="placeholder" use:grabWhenVisible={videoUrl}></div>
   {/if}
 {:else}
-  <img src={urls.thumb(media)} {alt} loading="lazy" decoding="async" onerror={() => (failed = true)} />
+  <img src={urls.thumb(media)} {alt} loading="lazy" decoding="async" onerror={fail} />
 {/if}
 
 <style>

@@ -74,6 +74,8 @@ fun ZoomableImage(
     val large by produceState<ImageBitmap?>(
         Thumbnails.cached(item.id, Thumbnails.LARGE, item.trash, item.v), item.id, item.v,
     ) {
+        // After an edit (a new version) the old picture is still held: start over.
+        value = Thumbnails.cached(item.id, Thumbnails.LARGE, item.trash, item.v)
         if (value == null) value = Thumbnails.load(item.id, item.kind, Thumbnails.LARGE, item.trash, item.v)
     }
     var original by remember(item.id) { mutableStateOf<ImageBitmap?>(null) }

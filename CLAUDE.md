@@ -44,7 +44,8 @@ src/                 Rust server
   indexer.rs         roots, full/subtree scans, file watcher, scan scheduling
   metadata.rs        EXIF/track metadata (nom-exif), supported extensions
   preview.rs         in-memory preview rendering + LRU cache + concurrency limits
-  jxl.rs             JPEG XL: container boxes, header-only size, decoding (jxl-oxide)
+  jxl.rs             JPEG XL: container boxes, header-only size, decoding (jxl-oxide;
+                     PixelG only: the server leaves JPEG XL to the browser)
   video.rs           FFmpeg frame extraction, background preload, MKV → MP4 remux stream
   location.rs        same-length byte patches that strip GPS from shared originals
   places.rs          offline reverse geocoding (data/cities.tsv)
@@ -175,8 +176,12 @@ cd web && npm ci && npm run check && npm run build   # check = svelte-check --fa
 - Selections act through the batch endpoints (`POST /api/media/{copy,move,trash,delete}`),
   which rescan each folder once per batch; looping over the single-item endpoints would
   rescan once per file.
-- JPEG XL: `cjxl` Brotli-compresses the Exif box (`brob`); full decodes are memory-
-  hungry (~200–450 MB for 12 MP), so they run one at a time.
+- JPEG XL: `cjxl` Brotli-compresses the Exif box (`brob`). The server serves JPEG XL
+  as-is (previews are the original, GPS-stripped for shares); only PixelG decodes it
+  (`jxl::decode_for_previews`, set by `embed`), one at a time, as full decodes are
+  memory-hungry (~200–450 MB for 12 MP). Tests reach the decoder via `render_with`.
+- Compose `produceState(initial, keys)` keeps its old value when the keys change: a
+  reused tile showed the previous picture. Reset `value` at the top of the producer.
 - Back/Forward scroll restoration is manual (`lib/router.svelte.ts`) and keeps scrolling
   for up to 5 s while content loads; real input cancels it, but Playwright's
   programmatic scrolling doesn't, so wait it out in tests.

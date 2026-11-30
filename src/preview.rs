@@ -73,9 +73,10 @@ pub enum Preview {
 pub struct Previews {
     cache: Mutex<SizedLru>,
     permits: Semaphore,
-    /// JPEG XL decodes one at a time: each holds the whole image in memory (a 12
-    /// megapixel photo peaks around 200-450 MB) and already uses every core. Taken
-    /// before `permits`, so a grid of them doesn't hold up other previews.
+    /// JPEG XL decodes (PixelG only: see `jxl::decodes`) one at a time: each holds the
+    /// whole image in memory (a 12 megapixel photo peaks around 200-450 MB) and already
+    /// uses every core. Taken before `permits`, so a grid of them doesn't hold up other
+    /// previews.
     jxl: Semaphore,
     /// Makes video thumbnails, when ffmpeg is installed.
     ffmpeg: Option<crate::video::Ffmpeg>,
@@ -182,7 +183,7 @@ impl Previews {
         if let Some(bytes) = self.cached(&key, path) {
             return Ok(Preview::Jpeg(bytes));
         }
-        let _jxl = if crate::jxl::is_jxl(path) {
+        let _jxl = if crate::jxl::decodes() && crate::jxl::is_jxl(path) {
             Some(self.jxl.acquire().await?)
         } else {
             None
@@ -210,8 +211,18 @@ impl Previews {
 
 /// Renders a preview as JPEG, or `None` if the original should be served instead.
 pub fn render(path: &Path, variant: Variant, orientation: u16) -> Result<Option<Vec<u8>>> {
+    render_with(path, variant, orientation, crate::jxl::decodes())
+}
+
+/// [`render`], deciding whether JPEG XL is decoded (or served as it is).
+pub(crate) fn render_with(
+    path: &Path,
+    variant: Variant,
+    orientation: u16,
+    decode_jxl: bool,
+) -> Result<Option<Vec<u8>>> {
     crate::guard::contain("preview decoder", path, || {
-        render_unguarded(path, variant, orientation)
+        render_unguarded(path, variant, orientation, decode_jxl)
     })
     .unwrap_or_else(|| bail!("decoding {} failed", path.display()))
 }
@@ -220,21 +231,27 @@ fn render_unguarded(
     path: &Path,
     variant: Variant,
     mut orientation: u16,
+    decode_jxl: bool,
 ) -> Result<Option<Vec<u8>>> {
     let ext = path
         .extension()
         .and_then(|e| e.to_str())
         .map(str::to_ascii_lowercase)
         .unwrap_or_default();
+    // Browsers show JPEG XL themselves (Firefox and Chrome now; Safari for longer), so
+    // the server hands them the file: decoding it here was slow and memory-hungry.
+    if ext == "jxl" && !decode_jxl {
+        return Ok(None);
+    }
     let file_size = std::fs::metadata(path)?.len();
     let pixels = match ext.as_str() {
         "jpg" | "jpeg" => match embedded_preview(path, variant)? {
             Some(preview) => decode_jpeg(std::io::Cursor::new(preview), variant)?,
             None => decode_jpeg(File::open(path)?, variant)?,
         },
-        // Browsers mostly can't show JPEG XL, so it's always converted. Its orientation
-        // is in the image header: rendered pixels come out upright, a rebuilt JPEG
-        // needs turning.
+        // PixelG: Android has no JPEG XL decoder, so it's always converted. Its
+        // orientation is in the image header: rendered pixels come out upright, a
+        // rebuilt JPEG needs turning.
         "jxl" => match crate::jxl::decode(path)? {
             crate::jxl::Decoded::Jpeg {
                 jpeg,

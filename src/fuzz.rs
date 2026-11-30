@@ -179,7 +179,7 @@ pub fn preview(data: &[u8]) {
     };
     let orientation = u16::from(first >> 4) % 9;
     let path = scratch_file(file, ext);
-    if let Ok(Some(jpeg)) = preview::render(&path, variant, orientation) {
+    if let Ok(Some(jpeg)) = preview::render_with(&path, variant, orientation, true) {
         assert!(jpeg.starts_with(&[0xFF, 0xD8]), "preview is not a JPEG");
     }
 }

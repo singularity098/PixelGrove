@@ -61,6 +61,8 @@ const LOCAL_USER: &str = "owner";
 
 impl Library {
     pub fn start(options: Options) -> Result<Self> {
+        // Android has no JPEG XL decoder: previews are made here instead.
+        crate::jxl::decode_for_previews();
         crate::metadata::enable_platform_formats();
         std::fs::create_dir_all(&options.data_dir)
             .with_context(|| format!("creating {}", options.data_dir.display()))?;

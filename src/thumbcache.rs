@@ -271,6 +271,8 @@ fn warm(db: &Db, previews: &Previews, pool: &rayon::ThreadPool) -> Result<()> {
     let todo: Vec<_> = photos
         .into_iter()
         .filter(|(id, path, mtime, size, _)| !disk.contains(path, &key(*id, *mtime, *size)))
+        // The server leaves JPEG XL to the browser: nothing to make.
+        .filter(|(_, path, ..)| crate::jxl::decodes() || !crate::jxl::is_jxl(path))
         .collect();
     if todo.is_empty() {
         return Ok(());

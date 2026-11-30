@@ -9,8 +9,9 @@ An ultra-light, fast, self-hosted photo and video library written in Rust.
 - Previews are made on the fly and kept in memory: nothing is written next to your
   photos, and `/config` holds just a small database (about 20 MB for 100k files). A
   thumbnail cache on disk can be turned on if you want one (off by default).
-- Photos in JPEG, PNG, WebP, GIF, AVIF and JPEG XL (shown in any browser: the server
-  converts it); videos in MP4, MOV, WebM and MKV (repackaged on the fly by the server so
+- Photos in JPEG, PNG, WebP, GIF, AVIF and JPEG XL (shown by the browser itself, so
+  JPEG XL needs one that supports it, such as current Firefox, Chrome or Safari; PixelG
+  decodes it on the phone); videos in MP4, MOV, WebM and MKV (repackaged on the fly by the server so
   any browser can play them, with AC-3/DTS audio converted to AAC).
 - Share a photo or folder with a link that needs no account.
 - Copy, move, trash or delete photos and videos, one at a time from the viewer or many

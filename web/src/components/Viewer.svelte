@@ -7,10 +7,10 @@
     formatDate,
     formatDuration,
     libraryUrls,
-    needsPreview,
     type MediaDetail,
     type MediaItem,
     type MediaUrls,
+    viewsOriginal,
   } from '../lib/media.svelte';
   import Icon from './Icon.svelte';
   import MoveDialog from './MoveDialog.svelte';
@@ -98,7 +98,7 @@
     resetZoom();
     wantOriginal = false;
     for (const neighbour of [items[index + 1], items[index - 1]]) {
-      if (neighbour?.kind === 'image') new Image().src = urls.large(neighbour);
+      if (neighbour?.kind === 'image') new Image().src = still(neighbour);
     }
     if (index >= items.length - 3 && items.length < total) onneedmore();
   });
@@ -443,17 +443,13 @@
   }
 
   // Zooming in swaps to the original, when it may be fetched.
-  const original = $derived(needsPreview(item.name) ? null : urls.file(item));
-  // GIFs play from the original: the server's preview is a still JPEG of the first
-  // frame for any GIF that needs shrinking.
-  const animated = $derived(/\.gif$/i.test(item.name));
-  const src = $derived(
-    item.kind === 'image'
-      ? (wantOriginal || animated) && original
-        ? original
-        : urls.large(item)
-      : (original ?? ''),
-  );
+  const original = $derived(urls.file(item));
+  // A photo before zooming in: the large preview, or the original for GIFs and JPEG XL
+  // (see viewsOriginal) when it may be fetched.
+  function still(m: MediaItem): string {
+    return (viewsOriginal(m.name) && urls.file(m)) || urls.large(m);
+  }
+  const src = $derived(item.kind === 'image' ? (wantOriginal && original) || still(item) : (original ?? ''));
   const download = $derived(urls.download(item));
 </script>
 
