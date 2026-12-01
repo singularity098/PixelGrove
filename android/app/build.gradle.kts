@@ -10,6 +10,10 @@ plugins {
 // ABIs to build the Rust engine for: phones (arm64) and the emulator (x86_64).
 // `-Ppixelg.abis=arm64-v8a` builds just one, which halves the build time.
 val abis = (findProperty("pixelg.abis") as String? ?: "arm64-v8a,x86_64").split(",").map { it.trim() }
+// The architecture part of the APK's name: the ABI when one is built, else "universal".
+val apkArch: String = abis.singleOrNull()?.let {
+    mapOf("arm64-v8a" to "arm64", "armeabi-v7a" to "armv7").getOrDefault(it, it)
+} ?: "universal"
 val rustOut = layout.buildDirectory.dir("rustJniLibs")
 
 // The version: PIXELG_VERSION_NAME when set (a release), otherwise the server crate's
@@ -84,13 +88,14 @@ android {
 
     sourceSets["main"].jniLibs.srcDir(rustOut)
 
-    // PixelG-<version>.apk (and PixelG-<version>-debug.apk) instead of app-release.apk.
+    // PixelG-<version>-android-<architecture>.apk (and ...-debug.apk) instead of app-release.apk:
+    // packages are named <App>-<version>-<platform>-<architecture>.
     applicationVariants.all {
         val variant = this
         val type = if (variant.buildType.name == "release") "" else "-${variant.buildType.name}"
         outputs.all {
             (this as com.android.build.gradle.internal.api.BaseVariantOutputImpl).outputFileName =
-                "PixelG-${variant.versionName}$type.apk"
+                "PixelG-${variant.versionName}-android-$apkArch$type.apk"
         }
     }
 

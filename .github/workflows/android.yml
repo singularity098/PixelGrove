@@ -71,7 +71,7 @@ jobs:
       - name: Release APK
         run: |
           ./gradlew assembleRelease --console=plain
-          # PixelG-<version>.apk: the artifact is named after it.
+          # PixelG-<version>-android-universal.apk: the artifact is named after it.
           echo "APK=$(basename app/build/outputs/apk/release/PixelG-*.apk)" >> "$GITHUB_ENV"
       - name: The APK is signed with the release key
         if: env.PIXELG_KEYSTORE_FILE != ''
