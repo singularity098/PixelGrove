@@ -72,14 +72,16 @@ cargo install cargo-ndk
 cd android && ./gradlew assembleRelease
 ```
 
-The APK is `app/build/outputs/apk/release/PixelG-<version>.apk`, the version being the
-server crate's and the commit (`PixelG-0.1.0-f5aa103.apk`). Gradle builds the engine with cargo-ndk
+The APK is `app/build/outputs/apk/release/PixelG-<version>-android-<architecture>.apk`:
+the version is the server crate's plus the commit (`PIXELG_VERSION_NAME` overrides it for
+a release), and the architecture is `universal`, or `arm64` with `-Ppixelg.abis=arm64-v8a`
+(`PixelG-0.1.0-d53a4fc-android-arm64.apk`). Gradle builds the engine with cargo-ndk
 first (`-Ppixelg.abis=arm64-v8a` builds for phones only, which is faster;
 `-Ppixelg.skipRust` reuses the last build). Release builds are signed with
 `keystore.properties` (`storeFile`, `storePassword`, `keyAlias`, `keyPassword`) or the
 `PIXELG_KEYSTORE_*` environment variables, and with the debug key otherwise. The Android
-workflow builds the APK on every push and keeps it as an artifact, signed with the
-release key from the repository's Actions secrets: `ANDROID_KEYSTORE_BASE64` (the keystore
+workflow builds the APK on every push to `main` that touches the app or the engine and
+keeps it as an artifact, signed with the release key from the repository's Actions secrets: `ANDROID_KEYSTORE_BASE64` (the keystore
 file, `base64 -w0 pixelg.keystore`), `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and
 `ANDROID_KEY_PASSWORD` (optional, defaults to the store password). Pushes fail without
 them: a debug-signed APK won't install over a release-signed one.

@@ -11,8 +11,8 @@ An ultra-light, fast, self-hosted photo and video library written in Rust.
   thumbnail cache on disk can be turned on if you want one (off by default).
 - Photos in JPEG, PNG, WebP, GIF, AVIF and JPEG XL (shown by the browser itself, so
   JPEG XL needs one that supports it, such as current Firefox, Chrome or Safari; PixelG
-  decodes it on the phone); videos in MP4, MOV, WebM and MKV (repackaged on the fly by the server so
-  any browser can play them, with AC-3/DTS audio converted to AAC).
+  decodes it on the phone); videos in MP4, M4V, MOV, WebM and MKV (MKV is repackaged on the
+  fly by the server so any browser can play it, with AC-3/DTS audio converted to AAC).
 - Share a photo or folder with a link that needs no account.
 - Copy, move, trash or delete photos and videos, one at a time from the viewer or many
   at once: **Select** on a page (or a long press on a phone), then pick an action.
@@ -27,7 +27,7 @@ An ultra-light, fast, self-hosted photo and video library written in Rust.
 - One small static binary (plus FFmpeg) in a `scratch` Docker image, for `linux/amd64`
   and `linux/arm64`.
 
-> **Status:** all v1 milestones (M0–M8) are complete. See
+> **Status:** all milestones (M0–M8 for the server, M9 for PixelG) are complete. See
 > [docs/requirements.md](docs/requirements.md) and [docs/plan.md](docs/plan.md).
 
 ## Screenshots
@@ -144,7 +144,7 @@ Explore page (on touch screens a long press on a photo also starts it), tap the 
 delete. Esc or ✕ ends the selection.
 
 **Account → Appearance** can write folder names over their covers instead of underneath
-(remembered per device).
+(remembered per device; in PixelG, **Settings → Display**).
 
 ## Hiding photos and folders
 
@@ -176,6 +176,12 @@ EXIF and XMP, and the location phones record in videos. (JPEG XL files often kee
 compressed; when it holds a location, the shared copy leaves out that file's EXIF.)
 Your files on disk are not changed, and signed-in users still see where photos were
 taken.
+
+## Viewer keys
+
+In the photo viewer: ← → step, **+** / **−** zoom, **i** info, **f** favorite, **h** hide,
+**Delete** moves to the trash and **Shift+Delete** deletes for good (after asking), Esc
+closes. On phones, swipe to step, pinch or double-tap to zoom, and fling zoomed photos.
 
 ## Slideshow
 
@@ -244,7 +250,8 @@ on the phone. It adds a camera button, Edit (opens another app's editor), sharin
 the system share sheet (location removed) and HEIC support, keeps thumbnails cached on
 disk, and finds changes through inotify and MediaStore generation numbers instead of
 rescanning. Build it with `cd android && ./gradlew assembleRelease`; the Android workflow
-also builds the APK on every push.
+also builds a signed APK (`PixelG-<version>-android-<architecture>.apk`) on every push to
+`main` that touches the app or the engine, and keeps it as an Actions artifact.
 
 ## Installing as an app
 
