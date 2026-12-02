@@ -15,3 +15,8 @@ Shoot the whole set again when the picture set is at hand.
 
 `demo_library.py` and `landscape.py` make a larger library of generated landscapes
 instead, for when the pictures aren't at hand (e.g. for benchmarks).
+
+`pixelg.webp` (PixelG) comes from the Robolectric screenshots: `demo_library.py <dir>/DCIM`,
+then `cd android && ./gradlew testDebugUnitTest --tests app.pixelg.ui.ScreenshotTest
+-Ppixelg.demo=<dir>`; photos, folder, timeline and explore from `app/build/outputs/roborazzi/`
+were placed side by side (16 px transparent gaps, 1548 px wide) and saved as WebP (quality 82).

@@ -249,7 +249,11 @@ running inside the app with a native Jetpack Compose interface, for the photos a
 on the phone. It adds a camera button, Edit (opens another app's editor), sharing through
 the system share sheet (location removed) and HEIC support, keeps thumbnails cached on
 disk, and finds changes through inotify and MediaStore generation numbers instead of
-rescanning. Build it with `cd android && ./gradlew assembleRelease`; the Android workflow
+rescanning.
+
+![PixelG on a phone: Photos and a folder in the dark theme, Timeline and Explore in the light theme](docs/screenshots/pixelg.webp)
+
+Build it with `cd android && ./gradlew assembleRelease`; the Android workflow
 also builds a signed APK (`PixelG-<version>-android-<architecture>.apk`) on every push to
 `main` that touches the app or the engine, and keeps it as an Actions artifact.
 

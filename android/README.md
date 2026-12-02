@@ -5,6 +5,8 @@ Rust crate, run in-process through JNI from [`core/`](core)) with a native Kotli
 Jetpack Compose interface. It shows the photos and videos on the phone itself; nothing
 leaves the device (map tiles come from OpenStreetMap).
 
+![PixelG: Photos, a folder, Timeline and Explore](../docs/screenshots/pixelg.webp)
+
 ## Features
 
 Everything the web UI does for a library: **Photos** (folders, Android style, sortable,
