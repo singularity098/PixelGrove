@@ -116,6 +116,7 @@ fun ViewerScreen() {
     val pager = rememberPagerState(ViewerSession.index.coerceIn(0, (items.size - 1).coerceAtLeast(0))) { items.size }
     var controls by remember { mutableStateOf(true) }
     var zoomed by remember { mutableStateOf(false) }
+    var fullscreen by remember { mutableStateOf(false) } // a video, from its full-screen button
     var detail by remember { mutableStateOf<MediaDetail?>(null) }
     var info by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
@@ -127,12 +128,14 @@ fun ViewerScreen() {
         LaunchedEffect(Unit) { nav.popBackStack() }
         return
     }
-    Immersive(!controls)
+    Immersive(!controls || fullscreen)
     BackHandler { nav.popBackStack() }
+    BackHandler(fullscreen) { fullscreen = false } // registered later, so it goes first
 
     LaunchedEffect(pager) {
         snapshotFlow { pager.currentPage }.distinctUntilChanged().collect { page ->
             ViewerSession.index = page
+            fullscreen = false
             detail = null
             if (page >= items.size - 3 && list.more) list.loadMore()
         }
@@ -155,14 +158,15 @@ fun ViewerScreen() {
         HorizontalPager(
             state = pager,
             key = { items.getOrNull(it)?.id ?: it },
-            userScrollEnabled = !zoomed,
+            userScrollEnabled = !zoomed && !fullscreen,
             beyondViewportPageCount = 1,
             modifier = Modifier.fillMaxSize(),
         ) { page ->
             val item = items.getOrNull(page) ?: return@HorizontalPager
             if (item.isVideo) {
                 Box(Modifier.fillMaxSize()) {
-                    VideoPlayer(item, playing = page == pager.currentPage)
+                    val playing = page == pager.currentPage
+                    VideoPlayer(item, playing, fullscreen = playing && fullscreen, onFullscreen = { fullscreen = it })
                 }
             } else if (isAnimatable(item.name)) {
                 AnimatedImage(item, onTap = { controls = !controls }, onZoomed = { zoomed = it })
@@ -171,7 +175,7 @@ fun ViewerScreen() {
             }
         }
 
-        AnimatedVisibility(controls, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.align(Alignment.TopCenter)) {
+        AnimatedVisibility(controls && !fullscreen, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.align(Alignment.TopCenter)) {
             Row(
                 Modifier
                     .fillMaxWidth()

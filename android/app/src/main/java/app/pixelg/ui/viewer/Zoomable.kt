@@ -1,5 +1,7 @@
 package app.pixelg.ui.viewer
 
+import android.app.Activity
+import android.content.pm.ActivityInfo
 import android.graphics.ImageDecoder
 import android.graphics.drawable.AnimatedImageDrawable
 import android.graphics.drawable.Drawable
@@ -15,7 +17,12 @@ import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -25,6 +32,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -36,9 +44,11 @@ import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.MediaItem
+import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
@@ -209,10 +219,21 @@ fun AnimatedImage(
 /**
  * A video, played with Media3 (ExoPlayer), which handles MP4, MOV, WebM and MKV
  * directly, so nothing needs repackaging as it does for browsers.
+ *
+ * With `onFullscreen`, the controls get a full-screen button. While `fullscreen`, the
+ * screen turns to suit the video (landscape for wide videos, portrait for tall ones), and
+ * goes back to how it was afterwards. The controls keep clear of the navigation bar and
+ * display cutouts, which the app otherwise draws under (edge to edge).
  */
 @OptIn(UnstableApi::class)
 @Composable
-fun VideoPlayer(item: app.pixelg.core.MediaItem, playing: Boolean, onEnded: (() -> Unit)? = null) {
+fun VideoPlayer(
+    item: app.pixelg.core.MediaItem,
+    playing: Boolean,
+    onEnded: (() -> Unit)? = null,
+    fullscreen: Boolean = false,
+    onFullscreen: ((Boolean) -> Unit)? = null,
+) {
     val context = LocalContext.current
     val path = remember(item.id) { Native.path(item.id, item.trash) }
     if (!playing || path == null) {
@@ -226,10 +247,16 @@ fun VideoPlayer(item: app.pixelg.core.MediaItem, playing: Boolean, onEnded: (() 
             playWhenReady = true
         }
     }
+    // The size as displayed (Media3 applies the rotation phones record portrait videos
+    // with), so it decides the orientation better than the indexed width and height.
+    var videoSize by remember(item.id) { mutableStateOf<VideoSize?>(null) }
     DisposableEffect(player) {
         val listener = object : androidx.media3.common.Player.Listener {
             override fun onPlaybackStateChanged(state: Int) {
                 if (state == androidx.media3.common.Player.STATE_ENDED) onEnded?.invoke()
+            }
+            override fun onVideoSizeChanged(size: VideoSize) {
+                if (size.width > 0 && size.height > 0) videoSize = size
             }
         }
         player.addListener(listener)
@@ -238,8 +265,43 @@ fun VideoPlayer(item: app.pixelg.core.MediaItem, playing: Boolean, onEnded: (() 
             player.release()
         }
     }
+    if (fullscreen) {
+        val size = videoSize
+        val wide = size?.let { it.width * it.pixelWidthHeightRatio / it.height }
+            ?: item.width?.let { w -> item.height?.let { h -> w.toFloat() / h } }
+        FitOrientation(
+            when {
+                wide == null || wide == 1f -> null
+                wide > 1f -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                else -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+            },
+        )
+    }
+    val toggle by rememberUpdatedState(onFullscreen)
     AndroidView(
-        factory = { PlayerView(it).apply { this.player = player; setShowNextButton(false); setShowPreviousButton(false) } },
-        modifier = Modifier.fillMaxSize(),
+        factory = {
+            PlayerView(it).apply {
+                this.player = player
+                setShowNextButton(false)
+                setShowPreviousButton(false)
+                if (onFullscreen != null) setFullscreenButtonClickListener { on -> toggle?.invoke(on) }
+            }
+        },
+        update = { if (onFullscreen != null) it.setFullscreenButtonState(fullscreen) },
+        modifier = Modifier
+            .fillMaxSize()
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal)),
     )
+}
+
+/** Asks for `orientation` (unless null) while composed, then restores the previous one. */
+@Composable
+private fun FitOrientation(orientation: Int?) {
+    val view = LocalView.current
+    DisposableEffect(orientation) {
+        val activity = view.context as? Activity
+        val before = activity?.requestedOrientation
+        if (activity != null && orientation != null) activity.requestedOrientation = orientation
+        onDispose { if (activity != null && before != null) activity.requestedOrientation = before }
+    }
 }

@@ -81,6 +81,39 @@ export function releaseOnDestroy(video: HTMLMediaElement) {
   };
 }
 
+/**
+ * Svelte action for a video (or a player around one): in full screen, turn a phone to suit
+ * the video (landscape for wide ones, portrait for tall ones), and let it rotate freely
+ * again afterwards. Browsers that can't lock the orientation (desktops) just refuse.
+ */
+export function fitOrientation(node: HTMLElement) {
+  type Lockable = ScreenOrientation & { lock?: (orientation: string) => Promise<void> };
+  const orientation = screen.orientation as Lockable | undefined;
+  let locked = false;
+  const onchange = () => {
+    const full = document.fullscreenElement;
+    const video = node instanceof HTMLVideoElement ? node : node.querySelector('video');
+    if (full && video && (full === node || full.contains(node) || node.contains(full))) {
+      const { videoWidth: w, videoHeight: h } = video;
+      if (!w || !h || w === h || !orientation?.lock) return;
+      orientation
+        .lock(w > h ? 'landscape' : 'portrait')
+        .then(() => (locked = true))
+        .catch(() => {});
+    } else if (locked) {
+      locked = false;
+      orientation?.unlock();
+    }
+  };
+  document.addEventListener('fullscreenchange', onchange);
+  return {
+    destroy() {
+      document.removeEventListener('fullscreenchange', onchange);
+      if (locked) orientation?.unlock();
+    },
+  };
+}
+
 async function grab(url: string): Promise<string | null> {
   const cached = frames.get(url);
   if (cached) return cached;

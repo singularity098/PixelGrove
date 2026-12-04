@@ -17,7 +17,7 @@
   import ShareDialog from './ShareDialog.svelte';
   import Slideshow from './Slideshow.svelte';
   import StreamPlayer from './StreamPlayer.svelte';
-  import { releaseOnDestroy, streamed } from '../lib/video';
+  import { fitOrientation, releaseOnDestroy, streamed } from '../lib/video';
 
   let {
     items,
@@ -535,7 +535,7 @@
           <StreamPlayer src={src} poster={urls.large(item)} durationMs={item.duration_ms} />
         {:else if item.kind === 'video'}
           <!-- svelte-ignore a11y_media_has_caption -->
-          <video src={src} poster={urls.large(item)} controls autoplay playsinline use:releaseOnDestroy></video>
+          <video src={src} poster={urls.large(item)} controls autoplay playsinline use:releaseOnDestroy use:fitOrientation></video>
         {:else}
           <img
             {src}
@@ -718,6 +718,14 @@
     width: 100%;
     height: 100%;
     object-fit: contain;
+  }
+
+  /* Keep the browser's video controls clear of the phone's navigation bar and cutouts
+     (the page is drawn edge to edge: viewport-fit=cover). */
+  .stage video {
+    inset: 0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+    width: auto;
+    height: auto;
   }
 
   .stage img {

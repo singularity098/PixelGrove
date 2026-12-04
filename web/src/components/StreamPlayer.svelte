@@ -7,7 +7,7 @@
    * original file, which the browser seeks itself with its usual controls.
    */
   import Icon from './Icon.svelte';
-  import { releaseOnDestroy } from '../lib/video';
+  import { fitOrientation, releaseOnDestroy } from '../lib/video';
 
   let { src, poster, durationMs }: { src: string; poster: string; durationMs: number | null } = $props();
 
@@ -75,7 +75,7 @@
 
 <svelte:window {onkeydown} />
 
-<div class="player" bind:this={root}>
+<div class="player" bind:this={root} use:fitOrientation>
   <!-- svelte-ignore a11y_media_has_caption -->
   <video
     bind:this={video}
@@ -136,7 +136,8 @@
     display: flex;
     align-items: center;
     gap: 6px;
-    padding: 8px 12px calc(8px + env(safe-area-inset-bottom));
+    padding: 8px calc(12px + env(safe-area-inset-right)) calc(8px + env(safe-area-inset-bottom))
+      calc(12px + env(safe-area-inset-left));
     background: linear-gradient(transparent, rgb(0 0 0 / 0.7));
     color: #fff;
   }
