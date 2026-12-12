@@ -11,6 +11,7 @@ import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.DeleteForever
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.SelectAll
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -28,6 +29,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
 import app.pixelg.core.BatchResult
 import app.pixelg.core.Engine
 import app.pixelg.core.Files
@@ -38,7 +40,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * Photos and videos picked for copy, move, trash or delete. A long press on a tile
+ * Photos and videos picked for sharing, copy, move, trash or delete. A long press on a tile
  * starts it; taps then add or remove items; Back or ✕ ends it.
  */
 class MediaSelection {
@@ -93,8 +95,8 @@ private fun summary(verb: String, result: BatchResult): String {
 }
 
 /**
- * The top bar while selecting: how many, select all, copy, move, trash, and delete
- * for good. Items that leave the list (moved, trashed, deleted) are dropped from `list`.
+ * The top bar while selecting: how many, select all, share, copy, move, trash, and
+ * delete for good. Items that leave the list (moved, trashed, deleted) are dropped from `list`.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -145,12 +147,39 @@ fun SelectionBar(
         }
     }
 
+    fun share() {
+        val ids = selection.ids.toList()
+        if (ids.size > Files.MAX_SHARE) return toast("Share at most ${Files.MAX_SHARE} items at a time.")
+        val kinds = list.items.associate { it.id to it.kind }
+        busy = true
+        scope.launch {
+            try {
+                Files.shareMany(context, ids.map { it to (kinds[it] ?: "image") })
+            } catch (e: Exception) {
+                toast(e.message)
+            } finally {
+                busy = false
+            }
+        }
+    }
+
     TopAppBar(
-        title = { Text(if (count == 0) "Select items" else "%,d selected".format(count)) },
+        // Just the count: five actions leave little room on narrow phones.
+        title = {
+            Text(
+                if (count == 0) "Select items" else "%,d".format(count),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        },
         navigationIcon = { IconButton(onClick = { selection.clear() }) { Icon(Icons.Outlined.Close, "Cancel selection") } },
         actions = {
             IconButton(onClick = { selection.selectAll(list.items.map { it.id }) }) { Icon(Icons.Outlined.SelectAll, "Select all") }
-            // Move and delete-for-good are the everyday actions; copy and trash sit in the menu.
+            // Share, move and delete-for-good are the everyday actions; copy and trash sit
+            // in the menu.
+            IconButton(onClick = { share() }, enabled = count > 0 && !busy) {
+                Icon(Icons.Outlined.Share, "Share")
+            }
             IconButton(onClick = { picking = true }, enabled = count > 0 && !busy && writable) {
                 Icon(Icons.AutoMirrored.Outlined.DriveFileMove, "Move to folder")
             }

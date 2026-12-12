@@ -13,7 +13,7 @@ An ultra-light, fast, self-hosted photo and video library written in Rust.
   JPEG XL needs one that supports it, such as current Firefox, Chrome or Safari; PixelG
   decodes it on the phone); videos in MP4, M4V, MOV, WebM and MKV (MKV is repackaged on the
   fly by the server so any browser can play it, with AC-3/DTS audio converted to AAC).
-- Share a photo or folder with a link that needs no account.
+- Share a photo, a selection of photos or a folder with a link that needs no account.
 - Copy, move, trash or delete photos and videos, one at a time from the viewer or many
   at once: **Select** on a page (or a long press on a phone), then pick an action.
 - **PixelG**, an Android app with the same features and a native interface, runs the
@@ -140,8 +140,8 @@ greyed out (and read-only folders are marked in the folder picker).
 
 To act on many items at once, press **Select** on a folder, Timeline, Favorites, Search or
 Explore page (on touch screens a long press on a photo also starts it), tap the items
-(Shift-click selects a range), then use the bar at the bottom: copy, move, trash or
-delete. Esc or ✕ ends the selection.
+(Shift-click selects a range), then use the bar at the bottom: share, copy, move, trash
+or delete. Esc or ✕ ends the selection.
 
 **Account → Appearance** can write folder names over their covers instead of underneath
 (remembered per device; in PixelG, **Settings → Display**).
@@ -160,12 +160,13 @@ Photos, Timeline, search, Explore, Map, slideshows, folder covers and share link
 back what you may see: your own hidden items, and for admins everything. Hidden items
 are then dimmed with an eye-off mark, and the viewer and folder page offer **Unhide**.
 Share links never include hidden items, and a link to something hidden afterwards stops
-working. Hiding only affects PixelGrove; files are never touched.
+working (in a link to several selected items, just that item drops out). Hiding only affects PixelGrove; files are never touched.
 
 ## Sharing
 
-Editors and admins can share a photo or video (from the viewer) or a folder with
-everything below it (from the folder page). Anyone with the link can view it without an
+Editors and admins can share a photo or video (from the viewer), several selected photos
+and videos (**Share** in the selection bar; they can come from different folders), or a
+folder with everything below it (from the folder page). Anyone with the link can view it without an
 account. Links can expire, need a password, and allow or block downloads (with
 downloads off, photos are shown as previews only and videos still play). Folder links
 show items added later. Manage links under **Sharing**; admins see everyone's. Set
@@ -220,8 +221,8 @@ What it does for you:
   sites, `nosniff`, `Referrer-Policy: no-referrer` (share links never leak to other
   sites), and HSTS when served over HTTPS. State-changing requests need a custom header,
   which blocks cross-site request forgery.
-- **Sharing:** 128-bit random link tokens, nothing outside the shared folder is
-  reachable, no server paths or GPS in what visitors see, and location stripped from
+- **Sharing:** 128-bit random link tokens, nothing outside the shared folder (or the
+  selected items) is reachable, no server paths or GPS in what visitors see, and location stripped from
   shared files as described above. (Not covered: GPS kept in camera maker notes, or in
   telemetry tracks such as GoPro's.)
 - **Untrusted files:** the parsers that read your library (EXIF, MP4, JPEG XL boxes,
@@ -247,7 +248,7 @@ worked out offline at scan time from a bundled table of GeoNames cities (see
 [PixelG](android/README.md) is PixelGrove for Android phones: the same Rust engine,
 running inside the app with a native Jetpack Compose interface, for the photos and videos
 on the phone. It adds a camera button, Edit (opens another app's editor), sharing through
-the system share sheet (location removed) and HEIC support, keeps thumbnails cached on
+the system share sheet (one item or a whole selection, location removed) and HEIC support, keeps thumbnails cached on
 disk, and finds changes through inotify and MediaStore generation numbers instead of
 rescanning.
 

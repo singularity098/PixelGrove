@@ -2,7 +2,8 @@ import { get } from './api';
 import type { MediaItem, MediaSource, Subfolder } from './media.svelte';
 
 export interface ShareInfo {
-  kind: 'media' | 'folder';
+  /** 'items': several picked photos and videos, listed like a folder. */
+  kind: 'media' | 'folder' | 'items';
   locked: boolean;
   name: string | null;
   allow_download: boolean;
@@ -10,7 +11,7 @@ export interface ShareInfo {
   media: MediaItem | null;
 }
 
-/** One folder inside a shared folder link, loaded page by page. */
+/** One folder inside a shared folder link (or a picked-items link), loaded page by page. */
 export class SharedFolder implements MediaSource {
   name = $state('');
   subfolders: Subfolder[] = $state([]);

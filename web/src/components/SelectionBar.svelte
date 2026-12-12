@@ -5,10 +5,11 @@
   import type { Selection } from '../lib/selection.svelte';
   import Icon from './Icon.svelte';
   import MoveDialog, { type TransferResult } from './MoveDialog.svelte';
+  import ShareDialog from './ShareDialog.svelte';
 
   /**
    * The bar shown while photos are being picked: how many, and what to do with them
-   * (copy, move, trash, delete). Items that leave the page are dropped from `source`.
+   * (share, copy, move, trash, delete). Items that leave the page are dropped from `source`.
    */
   let {
     selection,
@@ -25,6 +26,8 @@
   } = $props();
 
   let moving = $state<'copy' | 'move' | null>(null);
+  /** The picks a share link is being made for (kept while the dialog is open). */
+  let sharing = $state<number[] | null>(null);
   let busy = $state(false);
   let toast = $state('');
   let toastTimer: ReturnType<typeof setTimeout>;
@@ -88,7 +91,7 @@
 
   function onkeydown(event: KeyboardEvent) {
     // Not while the viewer (which locks the page) or a dialog has the keyboard.
-    if (moving || !selection.active || document.body.style.overflow === 'hidden' || event.target instanceof HTMLInputElement) return;
+    if (moving || sharing || !selection.active || document.body.style.overflow === 'hidden' || event.target instanceof HTMLInputElement) return;
     if (event.key === 'Escape') {
       selection.clear();
       event.preventDefault();
@@ -113,6 +116,9 @@
       title={allPicked ? 'Select none' : 'Select all loaded items'}>
       <Icon name="select" /><span class="label">{allPicked ? 'None' : 'All'}</span>
     </button>
+    <button class="icon" onclick={() => (sharing = [...selection.ids])} disabled={!count || busy} title="Share as a link">
+      <Icon name="sharing" /><span class="label">Share</span>
+    </button>
     <button class="icon" onclick={() => (moving = 'copy')} disabled={!count || busy || !libraryInfo.writable} title={libraryInfo.writable ? 'Copy to another folder' : 'Every media folder is read-only'}>
       <Icon name="copyTo" /><span class="label">Copy to…</span>
     </button>
@@ -129,6 +135,15 @@
 {/if}
 
 {#if toast}<div class="toast" role="status">{toast}</div>{/if}
+
+{#if sharing}
+  {@const one = sharing.length === 1 ? picked.find((m) => m.id === sharing?.[0]) : undefined}
+  <ShareDialog
+    target={one
+      ? { media_id: one.id, name: one.name }
+      : { media_ids: sharing, name: sharing.length === 1 ? '1 item' : `${sharing.length.toLocaleString()} items` }}
+    onclose={() => (sharing = null)} />
+{/if}
 
 {#if moving}
   <MoveDialog

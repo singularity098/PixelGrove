@@ -59,6 +59,10 @@ async fn resolve(state: &AppState, token: &str, jar: &CookieJar) -> ApiResult<(S
 
 /// Whether the shared photo or folder itself is hidden for the share.
 fn shared_item_hidden(conn: &Connection, share: &Share) -> anyhow::Result<bool> {
+    // Picked items that are hidden since are left out one by one instead.
+    if share.is_items() {
+        return Ok(false);
+    }
     let hidden = Hidden::for_share(conn, Some(share.created_by))?;
     if let Some(path) = &share.folder_path {
         return Ok(hidden.hides_folder(path));
@@ -94,10 +98,10 @@ pub struct ShareInfo {
 }
 
 fn info(conn: &Connection, share: &Share, unlocked: bool) -> anyhow::Result<ShareInfo> {
-    let kind = if share.media_id.is_some() {
-        "media"
-    } else {
-        "folder"
+    let kind = match share.kind.as_str() {
+        "media" => "media",
+        "items" => "items",
+        _ => "folder",
     };
     if !unlocked {
         return Ok(ShareInfo {
@@ -110,6 +114,7 @@ fn info(conn: &Connection, share: &Share, unlocked: bool) -> anyhow::Result<Shar
         });
     }
     let (name, media) = match share.media_id {
+        _ if share.is_items() => (super::shares::items_summary(conn, share)?.0, None),
         Some(id) => {
             let item = conn.query_row(
                 &format!("SELECT {MEDIA_ITEM_COLUMNS} FROM media m WHERE m.id = ?1"),
@@ -244,6 +249,9 @@ pub async fn folder(
     jar: CookieJar,
 ) -> ApiResult<Json<SharedFolder>> {
     let share = unlocked(&state, &token, &jar).await?;
+    if share.is_items() {
+        return picked_items(&state, share, &query).await;
+    }
     let Some(root) = share.folder_path.clone() else {
         return Err(ApiError::status(
             StatusCode::NOT_FOUND,
@@ -306,27 +314,55 @@ pub async fn folder(
     Ok(Json(result))
 }
 
-/// Media in the share: the shared item itself, or anything below the shared folder.
+/// A picked-items link, shown like a folder without subfolders.
+async fn picked_items(
+    state: &AppState,
+    share: Share,
+    query: &FolderQuery,
+) -> ApiResult<Json<SharedFolder>> {
+    if !query.path.trim_matches('/').is_empty() {
+        return Err(ApiError::status(StatusCode::NOT_FOUND, "Not found."));
+    }
+    let offset = query.offset.max(0);
+    let limit = query.limit.clamp(1, 500);
+    let result = state
+        .db
+        .run(move |conn| {
+            Ok(SharedFolder {
+                name: super::shares::items_summary(conn, &share)?.0,
+                path: String::new(),
+                subfolders: Vec::new(),
+                media: super::shares::items_page(conn, &share, offset, limit)?,
+            })
+        })
+        .await?;
+    Ok(Json(result))
+}
+
+/// Media in the share: the shared item itself, one of the picked items, or anything
+/// below the shared folder.
 async fn shared_media(state: &AppState, share: &Share, id: i64) -> ApiResult<MediaRow> {
     let created_by = share.created_by;
-    let (media, hidden) = state
+    let (share_id, items) = (share.id, share.is_items());
+    let (media, hidden, picked) = state
         .db
         .run(move |conn| {
             let Some(media) = load(conn, id)? else {
-                return Ok((None, false));
+                return Ok((None, false, false));
             };
             let hidden = Hidden::for_share(conn, Some(created_by))?.hides_media(
                 conn,
                 media.id,
                 &media.folder_path,
             )?;
-            Ok((Some(media), hidden))
+            let picked = items && shares::includes(conn, share_id, id)?;
+            Ok((Some(media), hidden, picked))
         })
         .await?;
     let media = media
         .filter(|_| !hidden)
         .ok_or_else(|| ApiError::status(StatusCode::NOT_FOUND, "Not found."))?;
-    let included = share.media_id == Some(id) || share.covers_folder(&media.folder_path);
+    let included = picked || share.media_id == Some(id) || share.covers_folder(&media.folder_path);
     if included {
         Ok(media)
     } else {
@@ -798,5 +834,94 @@ mod tests {
             )
             .await;
         assert_eq!(both.status, StatusCode::BAD_REQUEST);
+    }
+
+    #[tokio::test]
+    async fn link_to_picked_items() {
+        let app = TestApp::new();
+        library(&app);
+        let admin = app.setup_admin().await;
+        let (a, b, c) = (
+            app.media_id("a.jpg"),
+            app.media_id("b.jpg"),
+            app.media_id("c.jpg"),
+        );
+        // Picks from different folders, with a duplicate.
+        let share = create(&app, &admin, json!({"media_ids": [a, c, a]})).await;
+        assert_eq!(share["kind"], "items");
+        assert_eq!(share["name"], "2 photos");
+        let token = share["token"].as_str().unwrap();
+
+        let info = app
+            .send("GET", &format!("/api/s/{token}"), None, None)
+            .await;
+        assert_eq!(info.body["kind"], "items");
+        assert_eq!(info.body["name"], "2 photos");
+        let list = app
+            .send("GET", &format!("/api/s/{token}/folder"), None, None)
+            .await;
+        assert_eq!(list.status, StatusCode::OK);
+        assert_eq!(list.body["media"]["total"], 2);
+        // Newest first: c (2024-01-03), then a.
+        assert_eq!(list.body["media"]["items"][0]["name"], "c.jpg");
+        assert_eq!(list.body["media"]["items"][1]["name"], "a.jpg");
+        assert_eq!(list.body["subfolders"].as_array().unwrap().len(), 0);
+        let sub = app
+            .send(
+                "GET",
+                &format!("/api/s/{token}/folder?path=trip"),
+                None,
+                None,
+            )
+            .await;
+        assert_eq!(sub.status, StatusCode::NOT_FOUND);
+
+        // Picked items open; the rest of their folders don't.
+        let picked = app
+            .send("GET", &format!("/api/s/{token}/media/{c}"), None, None)
+            .await;
+        assert_eq!(picked.body["name"], "c.jpg");
+        let other = app
+            .send("GET", &format!("/api/s/{token}/media/{b}"), None, None)
+            .await;
+        assert_eq!(other.status, StatusCode::NOT_FOUND);
+
+        // An item hidden since drops out of the link; the rest stays.
+        let hide = app
+            .send("PUT", &format!("/api/media/{c}/hidden"), None, Some(&admin))
+            .await;
+        assert!(hide.status.is_success(), "{:?}", hide.body);
+        let list = app
+            .send("GET", &format!("/api/s/{token}/folder"), None, None)
+            .await;
+        assert_eq!(list.body["media"]["total"], 1);
+        assert_eq!(list.body["name"], "1 photo");
+        let hidden = app
+            .send("GET", &format!("/api/s/{token}/media/{c}"), None, None)
+            .await;
+        assert_eq!(hidden.status, StatusCode::NOT_FOUND);
+
+        // One pick is an ordinary single-item link; none at all is an error.
+        let single = create(&app, &admin, json!({"media_ids": [b]})).await;
+        assert_eq!(single["kind"], "media");
+        assert_eq!(single["media_id"], b);
+        let empty = app
+            .send(
+                "POST",
+                "/api/shares",
+                Some(json!({"media_ids": []})),
+                Some(&admin),
+            )
+            .await;
+        assert_eq!(empty.status, StatusCode::BAD_REQUEST);
+        let unknown = app
+            .send(
+                "POST",
+                "/api/shares",
+                Some(json!({"media_ids": [a, 9999]})),
+                Some(&admin),
+            )
+            .await;
+        assert_eq!(unknown.status, StatusCode::NOT_FOUND);
     }
 }

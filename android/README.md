@@ -25,7 +25,7 @@ cache). Plus, on the phone:
 - **Copy to folder…** and **Move to folder…** in the viewer menu (also in the web UI),
   optionally into new folders made from the picker. Favorites, hidden marks and share links follow a moved
   item. **Move to trash**, or **Delete permanently** (skipping the trash).
-- **Long-press** a photo to select several: copy, move, trash or delete them together.
+- **Long-press** a photo to select several: share, copy, move, trash or delete them together.
 - **Pull down** on Photos or a folder to rescan it right away.
 - Subfolders as a small strip that scrolls sideways, as in the web UI (folder boxes when
   opened from File View); folder names can go over the covers (Settings → Display).

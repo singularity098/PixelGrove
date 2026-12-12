@@ -1,6 +1,7 @@
 package app.pixelg.core
 
 import android.content.ActivityNotFoundException
+import android.content.ClipData
 import android.content.ContentUris
 import android.content.Context
 import android.content.Intent
@@ -88,9 +89,7 @@ object Files {
     suspend fun share(context: Context, id: Long, path: String, name: String, kind: String) {
         val uri = withContext(Dispatchers.IO) {
             if (Prefs.stripLocation) {
-                val dir = File(context.cacheDir, "shared").apply { mkdirs() }
-                dir.listFiles()?.forEach { it.delete() }
-                val out = File(dir, name)
+                val out = File(sharedDir(context), name)
                 Native.copyWithoutLocation(id, out.absolutePath)?.let { error ->
                     throw IllegalStateException(error)
                 }
@@ -105,6 +104,54 @@ object Files {
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
         start(context, Intent.createChooser(intent, "Share"), "No app to share with.")
+    }
+
+    /** The most items one share hands over (the system share sheet chokes on huge lists). */
+    const val MAX_SHARE = 500
+
+    /**
+     * Shares several items (id and kind) at once through the system share sheet. As with
+     * one item, the copies have their location removed unless that's turned off.
+     */
+    suspend fun shareMany(context: Context, items: List<Pair<Long, String>>) {
+        require(items.size <= MAX_SHARE) { "Share at most $MAX_SHARE items at a time." }
+        val shared = withContext(Dispatchers.IO) {
+            val dir = if (Prefs.stripLocation) sharedDir(context) else null
+            items.mapIndexedNotNull { i, (id, kind) ->
+                val path = Native.path(id, false) ?: return@mapIndexedNotNull null
+                val uri = if (dir != null) {
+                    // One folder per copy, so files with the same name don't collide.
+                    val out = File(File(dir, "$i").apply { mkdirs() }, File(path).name)
+                    Native.copyWithoutLocation(id, out.absolutePath)?.let { error -> throw IllegalStateException(error) }
+                    FileProvider.getUriForFile(context, "${context.packageName}.files", out)
+                } else {
+                    uriFor(context, path, kind)
+                }
+                uri to mime(path, kind)
+            }
+        }
+        if (shared.isEmpty()) throw IllegalStateException("These items are no longer on this phone.")
+        val uris = ArrayList(shared.map { it.first })
+        // The narrowest type that covers them all: image/jpeg, image/*, or */* for a mix.
+        val types = shared.map { it.second }.distinct()
+        val type = types.singleOrNull()
+            ?: types.map { it.substringBefore('/') }.distinct().singleOrNull()?.let { "$it/*" }
+            ?: "*/*"
+        val intent = Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+            this.type = type
+            putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
+            // The chooser passes read access on through the clip, not the extras.
+            clipData = ClipData.newRawUri(null, uris.first()).apply { uris.drop(1).forEach { addItem(ClipData.Item(it)) } }
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        start(context, Intent.createChooser(intent, "Share"), "No app to share with.")
+    }
+
+    /** The cache folder for shared copies, emptied of the previous share's copies. */
+    private fun sharedDir(context: Context): File {
+        val dir = File(context.cacheDir, "shared").apply { mkdirs() }
+        dir.listFiles()?.forEach { it.deleteRecursively() }
+        return dir
     }
 
     private fun start(context: Context, intent: Intent, missing: String) {

@@ -182,6 +182,40 @@ CREATE UNIQUE INDEX hidden_folder ON hidden(folder_path, coalesce(user_id, 0)) W
 CREATE INDEX hidden_user ON hidden(user_id);
 ALTER TABLE users ADD COLUMN show_hidden INTEGER NOT NULL DEFAULT 0;
 "#,
+    r#"
+-- Links to a hand-picked set of photos and videos (kind 'items'), listed in
+-- share_items. SQLite can't change a CHECK constraint, so the table is rebuilt.
+CREATE TABLE shares_new (
+    id             INTEGER PRIMARY KEY,
+    token          TEXT NOT NULL UNIQUE,
+    kind           TEXT NOT NULL CHECK (kind IN ('media', 'folder', 'items')),
+    media_id       INTEGER REFERENCES media(id) ON DELETE CASCADE,
+    folder_path    TEXT,
+    created_by     INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    created_at     INTEGER NOT NULL,
+    expires_at     INTEGER,
+    password_hash  TEXT,
+    allow_download INTEGER NOT NULL DEFAULT 1,
+    views          INTEGER NOT NULL DEFAULT 0,
+    last_viewed_at INTEGER,
+    CHECK ((kind = 'media') = (media_id IS NOT NULL)),
+    CHECK ((kind = 'folder') = (folder_path IS NOT NULL))
+);
+INSERT INTO shares_new (id, token, kind, media_id, folder_path, created_by, created_at,
+        expires_at, password_hash, allow_download, views, last_viewed_at)
+    SELECT id, token, kind, media_id, folder_path, created_by, created_at,
+        expires_at, password_hash, allow_download, views, last_viewed_at FROM shares;
+DROP TABLE shares;
+ALTER TABLE shares_new RENAME TO shares;
+CREATE INDEX shares_media ON shares(media_id);
+CREATE INDEX shares_creator ON shares(created_by);
+CREATE TABLE share_items (
+    share_id INTEGER NOT NULL REFERENCES shares(id) ON DELETE CASCADE,
+    media_id INTEGER NOT NULL REFERENCES media(id) ON DELETE CASCADE,
+    PRIMARY KEY (share_id, media_id)
+) WITHOUT ROWID;
+CREATE INDEX share_items_media ON share_items(media_id);
+"#,
 ];
 
 #[derive(Clone)]

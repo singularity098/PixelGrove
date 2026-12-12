@@ -4,7 +4,8 @@ export interface ShareView {
   id: number;
   token: string;
   url: string;
-  kind: 'media' | 'folder';
+  /** 'items': several picked photos and videos (no folder or media id). */
+  kind: 'media' | 'folder' | 'items';
   name: string;
   path: string;
   cover: Cover | null;

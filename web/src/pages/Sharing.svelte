@@ -43,6 +43,8 @@
   }
 
   function target(share: ShareView) {
+    // Picked items can sit in many folders: open the link's own page instead.
+    if (share.kind === 'items') return `/s/${share.token}`;
     return share.kind === 'folder' ? `/folder/${share.folder_id}` : `/folder/${share.folder_id}?m=${share.media_id}`;
   }
 </script>
@@ -50,7 +52,7 @@
 <section class="page">
   <h2>Sharing</h2>
   <p class="muted small">
-    Links you've shared{me.role === 'admin' ? ' (as an admin you see everyone’s)' : ''}. Share a photo from the viewer, or a folder from its page.
+    Links you've shared{me.role === 'admin' ? ' (as an admin you see everyone’s)' : ''}. Share a photo from the viewer, a folder from its page, or several photos by selecting them.
   </p>
   {#if notice}<p class="small" role="status">{notice}</p>{/if}
   {#if error}<p class="error">{error}</p>{/if}
@@ -61,7 +63,7 @@
   <ul class="shares">
     {#each shares ?? [] as share (share.id)}
       <li class:expired={expired(share)}>
-        <a class="cover" href={target(share)} onclick={link} aria-label="Open {share.name} in the library">
+        <a class="cover" href={target(share)} onclick={link} aria-label={share.kind === 'items' ? `Open the link to ${share.name}` : `Open ${share.name} in the library`}>
           <Thumb media={share.cover} />
         </a>
         <div class="main">

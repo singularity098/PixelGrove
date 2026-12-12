@@ -47,7 +47,7 @@
   const urls = $derived(shareUrls(token, info?.allow_download ?? false));
   // The folder within the share being shown (?p=sub/folder).
   const subpath = $derived(route.query.get('p') ?? '');
-  const folder = $derived(info && !info.locked && info.kind === 'folder' ? new SharedFolder(token, subpath) : null);
+  const folder = $derived(info && !info.locked && info.kind !== 'media' ? new SharedFolder(token, subpath) : null);
   const crumbs = $derived(subpath ? subpath.split('/') : []);
 
   let slideshow = $state(false);
@@ -81,7 +81,7 @@
   <main class="center">
     <form class="card" onsubmit={unlock}>
       <h1>Password needed</h1>
-      <p class="muted">Enter the password you were given to view this {info.kind === 'folder' ? 'folder' : 'item'}.</p>
+      <p class="muted">Enter the password you were given to view {info.kind === 'folder' ? 'this folder' : info.kind === 'items' ? 'these items' : 'this item'}.</p>
       <label>
         Password
         <!-- svelte-ignore a11y_autofocus -->
@@ -106,13 +106,16 @@
 {:else if folder}
   {#key folder}
     <section class="page wide">
-      <nav class="crumbs small" aria-label="Breadcrumbs">
-        <button class="crumb" onclick={() => openFolder('')}>{info?.name}</button>
-        {#each crumbs as crumb, i (i)}
-          <span>/</span>
-          <button class="crumb" onclick={() => openFolder(crumbs.slice(0, i + 1).join('/'))}>{crumb}</button>
-        {/each}
-      </nav>
+      <!-- Picked items have no folders to walk through. -->
+      {#if info?.kind === 'folder'}
+        <nav class="crumbs small" aria-label="Breadcrumbs">
+          <button class="crumb" onclick={() => openFolder('')}>{info?.name}</button>
+          {#each crumbs as crumb, i (i)}
+            <span>/</span>
+            <button class="crumb" onclick={() => openFolder(crumbs.slice(0, i + 1).join('/'))}>{crumb}</button>
+          {/each}
+        </nav>
+      {/if}
       <div class="title">
         <h2>{crumbs.at(-1) ?? info?.name}</h2>
         {#if folder.items.length || folder.subfolders.length}

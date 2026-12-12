@@ -1,4 +1,5 @@
-//! Public share links for a single item or a folder (including everything below it).
+//! Public share links for a single item, a hand-picked set of items, or a folder
+//! (including everything below it).
 
 use std::path::Path;
 
@@ -10,6 +11,8 @@ use sha2::{Digest, Sha256};
 pub struct Share {
     pub id: i64,
     pub token: String,
+    /// "media", "folder" or "items" (picked items, listed in `share_items`).
+    pub kind: String,
     pub media_id: Option<i64>,
     pub folder_path: Option<String>,
     pub created_by: i64,
@@ -26,6 +29,10 @@ impl Share {
         self.expires_at.is_some_and(|at| at <= now)
     }
 
+    pub fn is_items(&self) -> bool {
+        self.kind == "items"
+    }
+
     /// Whether a library path (a folder, or a file's folder) is inside this share.
     pub fn covers_folder(&self, folder: &str) -> bool {
         self.folder_path
@@ -34,22 +41,23 @@ impl Share {
     }
 }
 
-const COLUMNS: &str = "id, token, media_id, folder_path, created_by, created_at, expires_at,
+const COLUMNS: &str = "id, token, kind, media_id, folder_path, created_by, created_at, expires_at,
      password_hash, allow_download, views, last_viewed_at";
 
 fn from_row(r: &rusqlite::Row) -> rusqlite::Result<Share> {
     Ok(Share {
         id: r.get(0)?,
         token: r.get(1)?,
-        media_id: r.get(2)?,
-        folder_path: r.get(3)?,
-        created_by: r.get(4)?,
-        created_at: r.get(5)?,
-        expires_at: r.get(6)?,
-        password_hash: r.get(7)?,
-        allow_download: r.get(8)?,
-        views: r.get(9)?,
-        last_viewed_at: r.get(10)?,
+        kind: r.get(2)?,
+        media_id: r.get(3)?,
+        folder_path: r.get(4)?,
+        created_by: r.get(5)?,
+        created_at: r.get(6)?,
+        expires_at: r.get(7)?,
+        password_hash: r.get(8)?,
+        allow_download: r.get(9)?,
+        views: r.get(10)?,
+        last_viewed_at: r.get(11)?,
     })
 }
 
@@ -63,6 +71,8 @@ fn new_token() -> Result<String> {
 pub struct NewShare<'a> {
     pub media_id: Option<i64>,
     pub folder_path: Option<&'a str>,
+    /// For a link to several picked items (neither `media_id` nor `folder_path`).
+    pub media_ids: &'a [i64],
     pub created_by: i64,
     pub expires_at: Option<i64>,
     pub password: Option<&'a str>,
@@ -73,10 +83,13 @@ pub fn create(conn: &Connection, new: &NewShare) -> Result<Share> {
     let password_hash = new.password.map(crate::auth::hash_password).transpose()?;
     let kind = if new.media_id.is_some() {
         "media"
-    } else {
+    } else if new.folder_path.is_some() {
         "folder"
+    } else {
+        "items"
     };
-    conn.execute(
+    let tx = conn.unchecked_transaction()?;
+    tx.execute(
         "INSERT INTO shares (token, kind, media_id, folder_path, created_by, created_at,
              expires_at, password_hash, allow_download)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
@@ -92,7 +105,26 @@ pub fn create(conn: &Connection, new: &NewShare) -> Result<Share> {
             new.allow_download,
         ],
     )?;
-    Ok(get(conn, conn.last_insert_rowid())?.expect("just inserted"))
+    let id = tx.last_insert_rowid();
+    if kind == "items" {
+        let mut insert =
+            tx.prepare("INSERT OR IGNORE INTO share_items (share_id, media_id) VALUES (?1, ?2)")?;
+        for media_id in new.media_ids {
+            insert.execute([id, *media_id])?;
+        }
+        drop(insert);
+    }
+    tx.commit()?;
+    Ok(get(conn, id)?.expect("just inserted"))
+}
+
+/// Whether a picked-items link includes `media_id`.
+pub fn includes(conn: &Connection, share_id: i64, media_id: i64) -> Result<bool> {
+    Ok(conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM share_items WHERE share_id = ?1 AND media_id = ?2)",
+        [share_id, media_id],
+        |r| r.get(0),
+    )?)
 }
 
 pub fn get(conn: &Connection, id: i64) -> Result<Option<Share>> {
@@ -235,6 +267,7 @@ mod tests {
             &NewShare {
                 media_id: None,
                 folder_path: Some("/media/trip"),
+                media_ids: &[],
                 created_by: 1,
                 expires_at: None,
                 password,

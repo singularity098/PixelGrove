@@ -122,8 +122,9 @@ original; GIFs and JPEG XL are shown from it from the start. Browse API calls ta
 - Failed sign-ins are throttled per username (10 per 15 minutes).
 - State-changing API calls require a custom header, which blocks cross-site request forgery.
 - Viewers have no changeable options, so they can't change their own password (an admin can).
-- **Share links** (file or folder): optional expiry, optional password, download on/off;
-  folder links show items added later; revocable from the Sharing page.
+- **Share links** (file, a selection of files, or folder): optional expiry, optional
+  password, download on/off; folder links show items added later; a selection's link
+  lists its picks (`share_items`) and drops any that are hidden or deleted later; revocable from the Sharing page.
 - Hardening for public exposure (after M8): failed passwords are throttled per client
   address (10 per 15 min; `X-Forwarded-For` trusted only from private networks) and per
   account (100); security headers (CSP, frame-ancestors, nosniff, no-referrer, HSTS
@@ -192,7 +193,7 @@ multiple languages, editing, upload.
 - `media` — folder, file name, size, mtime, taken_at, type, dimensions, duration, camera, lens,
   GPS, place, description/keywords, trashed_at.
 - `media_fts` — FTS5 (trigram tokenizer) over names + metadata, for substring search.
-- `users`, `sessions`, `favorites (user, media)`, `user_folder_access`, `shares`.
+- `users`, `sessions`, `favorites (user, media)`, `user_folder_access`, `shares`, `share_items (share, media)` for links to a selection.
 
 ### Performance targets (100k files, modest NAS/mini-PC)
 | Metric | Target |

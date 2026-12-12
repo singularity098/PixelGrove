@@ -3,7 +3,8 @@
   import { copyText, expiryChoices, fullUrl, type ShareView } from '../lib/shares';
 
   /**
-   * Creates a share link for `target`, or edits `existing`. Shows the link once made.
+   * Creates a share link for `target` (one item, several picked items, or a folder), or
+   * edits `existing`. Shows the link once made.
    */
   let {
     target,
@@ -11,7 +12,7 @@
     onclose,
     onsaved = () => {},
   }: {
-    target: { media_id?: number; folder_id?: number; name: string };
+    target: { media_id?: number; media_ids?: number[]; folder_id?: number; name: string };
     existing?: ShareView | null;
     onclose: () => void;
     onsaved?: (share: ShareView) => void;
@@ -29,6 +30,10 @@
   let error = $state('');
   let busy = $state(false);
   let copied = $state(false);
+  // Picked items are named by how many ("12 items"); one item or folder by its name.
+  const what = $derived(target.media_ids ? target.name : `“${target.name}”`);
+  // Phones (and some desktops) can hand the link straight to another app.
+  const canShareLink = typeof navigator !== 'undefined' && typeof navigator.share === 'function';
 
   $effect(() => {
     dialog?.showModal();
@@ -59,7 +64,11 @@
         return;
       }
       share = await post<ShareView>('/shares', {
-        ...(target.media_id ? { media_id: target.media_id } : { folder_id: target.folder_id }),
+        ...(target.media_ids
+          ? { media_ids: target.media_ids }
+          : target.media_id
+            ? { media_id: target.media_id }
+            : { folder_id: target.folder_id }),
         expires_in_days: days,
         password: password || null,
         allow_download: allowDownload,
@@ -70,6 +79,15 @@
       error = (e as Error).message;
     } finally {
       busy = false;
+    }
+  }
+
+  async function shareLink() {
+    if (!created) return;
+    try {
+      await navigator.share({ title: target.name, url: fullUrl(created) });
+    } catch {
+      // Cancelled, or not allowed here: the link is still there to copy.
     }
   }
 
@@ -84,10 +102,13 @@
 <dialog bind:this={dialog} onclose={onclose} onkeydown={(e) => e.stopPropagation()}>
   {#if created}
     <h3>Link created</h3>
-    <p class="muted small">Anyone with this link can view “{target.name}”{created.has_password ? ' after entering the password' : ''}.</p>
+    <p class="muted small">Anyone with this link can view {what}{created.has_password ? ' after entering the password' : ''}.</p>
     <div class="link">
       <input readonly value={fullUrl(created)} onfocus={(e) => (e.currentTarget as HTMLInputElement).select()} aria-label="Share link" />
       <button class="primary" type="button" onclick={copy}>{copied ? 'Copied' : 'Copy'}</button>
+      {#if canShareLink}
+        <button type="button" onclick={shareLink}>Share…</button>
+      {/if}
     </div>
     {#if created.url.startsWith('/')}
       <p class="muted small">Tip: set <code>PIXELGROVE_PUBLIC_URL</code> so links use your public address.</p>
@@ -97,7 +118,7 @@
     </div>
   {:else}
     <form onsubmit={save}>
-      <h3>{existing ? 'Edit link' : 'Share'} “{target.name}”</h3>
+      <h3>{existing ? 'Edit link' : 'Share'} {what}</h3>
       <label>
         Link expires
         <select bind:value={expiry}>

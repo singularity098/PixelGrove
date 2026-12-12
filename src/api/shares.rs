@@ -9,8 +9,11 @@ use axum::http::StatusCode;
 use rusqlite::{Connection, OptionalExtension};
 use serde::{Deserialize, Deserializer, Serialize};
 
+use rusqlite::params_from_iter;
+
 use super::browse::{
-    Cover, cover, not_in_hidden_folders, relative, subtree, summarize, visible_folder,
+    Cover, MEDIA_ITEM_COLUMNS, MediaItem, Paged, cover, not_hidden, not_in_hidden_folders,
+    relative, subtree, summarize, visible_folder,
 };
 use super::{ApiError, ApiResult, CurrentUser};
 use crate::auth::{Role, User};
@@ -18,6 +21,8 @@ use crate::server::AppState;
 use crate::shares::{self, Changes, NewShare, Share};
 
 const MAX_EXPIRY_DAYS: i64 = 3650;
+/// The most items one picked-items link can hold.
+const MAX_ITEMS: usize = 10_000;
 
 #[derive(Serialize)]
 pub struct ShareView {
@@ -27,7 +32,8 @@ pub struct ShareView {
     /// complete with its own origin.
     url: String,
     kind: &'static str,
-    /// Item or folder name, and its path relative to the media root.
+    /// Item or folder name (for picked items, what they are: "3 photos"), and its path
+    /// relative to the media root ("" for picked items).
     name: String,
     path: String,
     cover: Option<Cover>,
@@ -62,7 +68,10 @@ fn view(conn: &Connection, state: &AppState, share: Share) -> anyhow::Result<Sha
         )
         .optional()?
         .unwrap_or_default();
-    let (kind, name, path, cover, folder_id) = if let Some(media_id) = share.media_id {
+    let (kind, name, path, cover, folder_id) = if share.is_items() {
+        let (name, cover) = items_summary(conn, &share)?;
+        ("items", name, String::new(), cover, None)
+    } else if let Some(media_id) = share.media_id {
         let row = conn
             .query_row(
                 "SELECT m.name, f.path, r.path, m.id, m.kind, m.mtime, f.id FROM media m
@@ -131,6 +140,85 @@ fn view(conn: &Connection, state: &AppState, share: Share) -> anyhow::Result<Sha
     })
 }
 
+/// The query over a picked-items link's visible items (on `m` and `f`), with its
+/// parameters. Items hidden since the link was made are left out.
+fn items_from(hidden: &crate::auth::Hidden, share_id: i64) -> (String, Vec<String>) {
+    let (folders, mut params) = not_in_hidden_folders(hidden, "f.path");
+    params.insert(0, share_id.to_string());
+    let visible = not_hidden(hidden, "m.id");
+    (
+        format!(
+            "FROM share_items s JOIN media m ON m.id = s.media_id
+             JOIN folders f ON f.id = m.folder_id
+             WHERE s.share_id = CAST(? AS INTEGER) AND {folders} AND {visible}"
+        ),
+        params,
+    )
+}
+
+/// What a picked-items link holds, as a name ("3 photos and 1 video"), and its cover
+/// (the newest item).
+pub(super) fn items_summary(
+    conn: &Connection,
+    share: &Share,
+) -> anyhow::Result<(String, Option<Cover>)> {
+    let hidden = crate::auth::Hidden::for_share(conn, Some(share.created_by))?;
+    let (from, params) = items_from(&hidden, share.id);
+    let (total, videos): (i64, i64) = conn.query_row(
+        &format!("SELECT count(*), coalesce(sum(m.kind = 'video'), 0) {from}"),
+        params_from_iter(&params),
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    let cover = conn
+        .query_row(
+            &format!(
+                "SELECT m.id, m.kind, m.mtime {from} ORDER BY m.taken_at DESC, m.id DESC LIMIT 1"
+            ),
+            params_from_iter(&params),
+            |r| cover(r, 0),
+        )
+        .optional()?
+        .flatten();
+    Ok((items_name(total - videos, videos), cover))
+}
+
+fn items_name(photos: i64, videos: i64) -> String {
+    let count = |n: i64, what: &str| format!("{n} {what}{}", if n == 1 { "" } else { "s" });
+    match (photos, videos) {
+        (0, 0) => "No items".into(),
+        (p, 0) => count(p, "photo"),
+        (0, v) => count(v, "video"),
+        (p, v) => format!("{} and {}", count(p, "photo"), count(v, "video")),
+    }
+}
+
+/// A page of a picked-items link's visible items, newest first.
+pub(super) fn items_page(
+    conn: &Connection,
+    share: &Share,
+    offset: i64,
+    limit: i64,
+) -> anyhow::Result<Paged<MediaItem>> {
+    let hidden = crate::auth::Hidden::for_share(conn, Some(share.created_by))?;
+    let (from, mut params) = items_from(&hidden, share.id);
+    let total = conn.query_row(
+        &format!("SELECT count(*) {from}"),
+        params_from_iter(&params),
+        |r| r.get(0),
+    )?;
+    params.push(limit.to_string());
+    params.push(offset.to_string());
+    let items = conn
+        .prepare(&format!(
+            "SELECT {MEDIA_ITEM_COLUMNS} {from}
+             ORDER BY m.taken_at DESC, m.id DESC
+             LIMIT CAST(? AS INTEGER) OFFSET CAST(? AS INTEGER)"
+        ))?
+        .query_map(params_from_iter(&params), MediaItem::from_row)?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(Paged { items, total })
+}
+
 pub async fn list(
     State(state): State<AppState>,
     current: CurrentUser,
@@ -154,6 +242,9 @@ pub async fn list(
 pub struct CreateShare {
     media_id: Option<i64>,
     folder_id: Option<i64>,
+    /// Several picked photos and videos, shared as one link.
+    #[serde(default)]
+    media_ids: Vec<i64>,
     /// Days until the link stops working; omitted or null for never.
     expires_in_days: Option<i64>,
     password: Option<String>,
@@ -205,6 +296,7 @@ pub async fn create(
                 &user,
                 body.media_id,
                 body.folder_id,
+                body.media_ids,
                 expires_at,
                 password.as_deref(),
                 body.allow_download,
@@ -221,23 +313,51 @@ fn create_share(
     user: &User,
     media_id: Option<i64>,
     folder_id: Option<i64>,
+    mut media_ids: Vec<i64>,
     expires_at: Option<i64>,
     password: Option<&str>,
     allow_download: bool,
 ) -> ApiResult<ShareView> {
     let not_found = || ApiError::status(StatusCode::NOT_FOUND, "Not found.");
+    media_ids.sort_unstable();
+    media_ids.dedup();
+    if media_ids.len() > MAX_ITEMS {
+        return Err(ApiError::bad_request(
+            "Share at most 10,000 items in one link.",
+        ));
+    }
+    // One picked item is an ordinary single-item link.
+    let media_id = match (media_id, media_ids.as_slice()) {
+        (None, [only]) => {
+            let only = *only;
+            media_ids.clear();
+            Some(only)
+        }
+        _ => media_id,
+    };
     let (media_id, folder_path) = match (media_id, folder_id) {
-        (Some(id), None) => {
+        (None, None) if !media_ids.is_empty() => {
+            for &id in &media_ids {
+                let media = super::media::load(conn, id)?.ok_or_else(not_found)?;
+                if !user.can_access(Path::new(&media.folder_path)) {
+                    return Err(not_found());
+                }
+            }
+            (None, None)
+        }
+        (Some(id), None) if media_ids.is_empty() => {
             let media = super::media::load(conn, id)?.ok_or_else(not_found)?;
             if !user.can_access(Path::new(&media.folder_path)) {
                 return Err(not_found());
             }
             (Some(id), None)
         }
-        (None, Some(id)) => (None, Some(visible_folder(conn, user, id)?.path)),
+        (None, Some(id)) if media_ids.is_empty() => {
+            (None, Some(visible_folder(conn, user, id)?.path))
+        }
         _ => {
             return Err(ApiError::bad_request(
-                "Share either one item or one folder.",
+                "Share one item, some picked items, or one folder.",
             ));
         }
     };
@@ -246,6 +366,7 @@ fn create_share(
         &NewShare {
             media_id,
             folder_path: folder_path.as_deref(),
+            media_ids: &media_ids,
             created_by: user.id,
             expires_at,
             password,
