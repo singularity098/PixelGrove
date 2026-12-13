@@ -27,8 +27,14 @@ milestones). README is user-facing documentation.
   previews) and quote the numbers in the commit message.
 - Your files on disk are only changed by explicit user actions (trash/restore,
   copy/move).
-- PixelG should keep feature parity with the web UI (minus accounts and share links,
-  which don't apply on a phone). New API features usually need both UIs.
+- PixelG and the web UI keep feature parity unless the owner asks otherwise (minus
+  accounts and share links, which don't apply on a phone). When you add or change a
+  feature in one, do the same in the other in the same piece of work, without being asked,
+  adapted to each (long press instead of Select, the share sheet, and so on); a request
+  that names one ("in PixelG, ...") still means both unless it says otherwise. New API
+  features usually need both UIs. Leave something out of one only where that platform
+  can't have it or the owner said so, and note it here and in the README; if unsure, ask.
+  When finishing, say which UIs the change covers.
 
 ## Layout
 
