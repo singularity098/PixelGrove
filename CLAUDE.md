@@ -215,6 +215,10 @@ cd web && npm ci && npm run check && npm run build   # check = svelte-check --fa
 - `embed` runs the axum router with `oneshot` and a cookie for the local admin; anything
   an API handler does works in PixelG for free. Unhiding needs "show hidden" on (the
   handler 404s hidden items otherwise), in both UIs.
+- Media3 asks the display to run at a video's frame rate (`Surface.setFrameRate`), and a
+  player released mid-swipe could leave that request in place: the whole of PixelG ran
+  choppy until another video played. `VideoPlayer` turns the strategy off and detaches
+  the surface (`onRelease`) before the player is released.
 - Kotlin `object` properties with `private set` clash with hand-written `setX()` functions
   on the JVM; `Prefs` uses `@set:JvmName`.
 - Shell safety: don't `rm -rf` variables or top-level paths in commands; the session's

@@ -47,6 +47,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
@@ -242,6 +243,11 @@ fun VideoPlayer(
     }
     val player = remember(item.id) {
         ExoPlayer.Builder(context).build().apply {
+            // By default Media3 asks the display to run at the video's frame rate (say 30 Hz
+            // instead of 120). That request belongs to the video surface and can outlive the
+            // player when it is released mid-swipe, which left the whole app choppy until
+            // another video played and cleared it. Phone videos look the same without it.
+            setVideoChangeFrameRateStrategy(C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF)
             setMediaItem(MediaItem.fromUri(Uri.fromFile(File(path))))
             prepare()
             playWhenReady = true
@@ -288,6 +294,8 @@ fun VideoPlayer(
             }
         },
         update = { if (onFullscreen != null) it.setFullscreenButtonState(fullscreen) },
+        // Detach the surface while it is still valid, before the player is released.
+        onRelease = { it.player = null },
         modifier = Modifier
             .fillMaxSize()
             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal)),
