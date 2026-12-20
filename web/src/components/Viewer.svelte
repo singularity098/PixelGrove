@@ -246,7 +246,9 @@
     if (target.kind === 'image' && scale > 1) carried = { id: target.id, scale, tx, ty };
     onindex(to);
   }
-  const zoomBar = $derived(item.kind === 'image' && scale > 1);
+  // The bottom bar steps through the list; zoomed in, it also offers "keep zoom".
+  const stepBar = $derived(total > 1);
+  const zoomed = $derived(item.kind === 'image' && scale > 1);
 
   /** Zooms to `target` keeping the stage point (px, py) (relative to centre) fixed. */
   function zoomTo(target: number, px = 0, py = 0) {
@@ -284,7 +286,7 @@
   }
 
   function ondblclick(event: MouseEvent) {
-    if (item.kind !== 'image' || (event.target as Element).closest('.zoom-bar')) return;
+    if (item.kind !== 'image' || (event.target as Element).closest('.step-bar')) return;
     if (scale > 1) resetZoom();
     else zoomTo(2.5, ...stagePoint(event.clientX, event.clientY));
   }
@@ -356,7 +358,7 @@
     menu = false;
     stopGlide();
     // Buttons on the photo (previous/next) need their own clicks, so don't capture.
-    if (item.kind !== 'image' || event.button !== 0 || (event.target as Element).closest('button, .zoom-bar')) return;
+    if (item.kind !== 'image' || event.button !== 0 || (event.target as Element).closest('button, .step-bar')) return;
     (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
     pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
     gestureActive = true;
@@ -561,6 +563,7 @@
   <div class="body">
     <div
       class="stage"
+      class:with-bar={stepBar}
       bind:this={stage}
       {onwheel}
       {ondblclick}
@@ -585,21 +588,15 @@
         {/if}
       {/key}
 
-      {#if hasPrev}
-        <button class="nav left" onclick={prev} aria-label="Previous"><Icon name="left" size={28} /></button>
-      {/if}
-      {#if hasNext}
-        <button class="nav right" onclick={next} aria-label="Next"><Icon name="right" size={28} /></button>
-      {/if}
-
-      {#if zoomBar && total > 1}
-        <!-- Zoomed in: step through photos either resetting the zoom or keeping it. -->
-        <div class="zoom-bar" role="toolbar" aria-label="Zoomed navigation">
+      {#if stepBar}
+        <!-- Previous / next, and while zoomed in, the same keeping the zoom (to compare takes). -->
+        <div class="step-bar" role="toolbar" aria-label="Navigation">
           <button class="round" onclick={prev} disabled={!hasPrev} aria-label="Previous" title="Previous (←)"><Icon name="left" /></button>
-          <div class="keep">
-            <button onclick={() => keepZoom(index - 1)} disabled={!hasPrev} aria-label="Previous, keeping the zoom" title="Previous, keeping the zoom (Shift+←)"><Icon name="left" /></button>
+          <!-- Greyed out at normal size: there's no zoom to keep. -->
+          <div class="keep" class:off={!zoomed} title={zoomed ? undefined : 'Zoom in to step through photos at the same zoom'}>
+            <button onclick={() => keepZoom(index - 1)} disabled={!zoomed || !hasPrev} aria-label="Previous, keeping the zoom" title="Previous, keeping the zoom (Shift+←)"><Icon name="left" /></button>
             <span class="keep-label"><Icon name="zoomIn" size={16} />Keep zoom</span>
-            <button onclick={() => keepZoom(index + 1)} disabled={!hasNext} aria-label="Next, keeping the zoom" title="Next, keeping the zoom (Shift+→)"><Icon name="right" /></button>
+            <button onclick={() => keepZoom(index + 1)} disabled={!zoomed || !hasNext} aria-label="Next, keeping the zoom" title="Next, keeping the zoom (Shift+→)"><Icon name="right" /></button>
           </div>
           <button class="round" onclick={next} disabled={!hasNext} aria-label="Next" title="Next (→)"><Icon name="right" /></button>
         </div>
@@ -657,7 +654,7 @@
     {/if}
   </div>
 
-  {#if toast}<div class="toast" class:raised={zoomBar && total > 1} role="status">{toast}</div>{/if}
+  {#if toast}<div class="toast" class:raised={stepBar} role="status">{toast}</div>{/if}
   {#if sharing}
     <ShareDialog target={{ media_id: item.id, name: item.name }} onclose={() => (sharing = false)} />
   {/if}
@@ -789,34 +786,9 @@
     transition: transform 0.15s ease;
   }
 
-  .nav {
-    position: absolute;
-    top: 50%;
-    transform: translateY(-50%);
-    width: 48px;
-    height: 48px;
-    display: grid;
-    place-items: center;
-    padding: 0;
-    border: 0;
-    border-radius: 999px;
-    color: #fff;
-    background: rgb(0 0 0 / 0.4);
-    opacity: 0;
-    transition: opacity 0.15s;
-  }
-
-  .stage:hover .nav,
-  .nav:focus-visible {
-    opacity: 1;
-  }
-
-  .nav.left {
-    left: 12px;
-  }
-
-  .nav.right {
-    right: 12px;
+  /* Videos sit above the step bar, so their controls stay clear of it. */
+  .stage.with-bar video {
+    bottom: calc(70px + env(safe-area-inset-bottom));
   }
 
   .info {
@@ -876,7 +848,7 @@
     bottom: calc(96px + env(safe-area-inset-bottom));
   }
 
-  .zoom-bar {
+  .step-bar {
     position: absolute;
     left: 0;
     right: 0;
@@ -891,11 +863,11 @@
     pointer-events: none;
   }
 
-  .zoom-bar > * {
+  .step-bar > * {
     pointer-events: auto;
   }
 
-  .zoom-bar button {
+  .step-bar button {
     width: 44px;
     height: 44px;
     display: grid;
@@ -907,17 +879,17 @@
     background: transparent;
   }
 
-  .zoom-bar button.round {
+  .step-bar button.round {
     background: rgb(0 0 0 / 0.45);
   }
 
   @media (hover: hover) {
-    .zoom-bar button:not(:disabled):hover {
+    .step-bar button:not(:disabled):hover {
       background: rgb(255 255 255 / 0.18);
     }
   }
 
-  .zoom-bar button:disabled {
+  .step-bar button:disabled {
     opacity: 0.35;
   }
 
@@ -927,6 +899,14 @@
     border-radius: 999px;
     background: rgb(40 44 48 / 0.9);
     box-shadow: inset 0 0 0 1.5px var(--accent);
+  }
+
+  .keep.off {
+    box-shadow: inset 0 0 0 1.5px #5f6368;
+  }
+
+  .keep.off .keep-label {
+    opacity: 0.4;
   }
 
   .keep-label {
@@ -1004,16 +984,6 @@
       border-top: 1px solid #2c3137;
       border-radius: 16px 16px 0 0;
       z-index: 3;
-    }
-
-    .nav {
-      display: none;
-    }
-  }
-
-  @media (hover: none) {
-    .nav {
-      display: none;
     }
   }
 </style>

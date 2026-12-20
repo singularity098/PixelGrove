@@ -11,6 +11,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.draw.clip
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
@@ -171,6 +172,8 @@ fun ViewerScreen() {
         scope.launch { runCatching { block() }.onFailure { toast(it.message) } }
     }
 
+    // Previous / next along the bottom, with the top bar; zoomed in, also "keep zoom".
+    val stepBar = controls && !fullscreen && list.count > 1
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         HorizontalPager(
             state = pager,
@@ -181,7 +184,8 @@ fun ViewerScreen() {
         ) { page ->
             val item = items.getOrNull(page) ?: return@HorizontalPager
             if (item.isVideo) {
-                Box(Modifier.fillMaxSize()) {
+                // Above the step bar, so the player's own controls stay clear of it.
+                Box(Modifier.fillMaxSize().padding(bottom = if (stepBar) STEP_BAR_HEIGHT else 0.dp)) {
                     val playing = page == pager.currentPage
                     VideoPlayer(item, playing, fullscreen = playing && fullscreen, onFullscreen = { fullscreen = it })
                 }
@@ -192,15 +196,13 @@ fun ViewerScreen() {
             }
         }
 
-        // Zoomed in: step through photos either resetting the zoom or keeping it, to
-        // compare takes (say, everyone's faces in a burst) without zooming in again.
-        AnimatedVisibility(
-            controls && zoomed && !fullscreen && current?.isVideo == false && list.count > 1,
-            enter = fadeIn(), exit = fadeOut(), modifier = Modifier.align(Alignment.BottomCenter),
-        ) {
-            ZoomBar(
+        // Zoomed in, the bar also steps keeping the zoom, to compare takes (say,
+        // everyone's faces in a burst) without zooming out and in again.
+        AnimatedVisibility(stepBar, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.align(Alignment.BottomCenter)) {
+            StepBar(
                 hasPrev = pager.currentPage > 0,
                 hasNext = pager.currentPage < items.size - 1,
+                keepZoom = zoomed && current?.isVideo == false,
                 onStep = ::step,
             )
         }
@@ -366,14 +368,17 @@ fun ViewerScreen() {
     }
 }
 
+private val STEP_BAR_HEIGHT = 64.dp
+
 @Composable
-private fun ZoomBar(hasPrev: Boolean, hasNext: Boolean, onStep: (by: Int, keepZoom: Boolean) -> Unit) {
+private fun StepBar(hasPrev: Boolean, hasNext: Boolean, keepZoom: Boolean, onStep: (by: Int, keepZoom: Boolean) -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
             .background(Color(0x99000000))
             .navigationBarsPadding()
-            .padding(horizontal = 12.dp, vertical = 8.dp),
+            .height(STEP_BAR_HEIGHT)
+            .padding(horizontal = 12.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -382,20 +387,22 @@ private fun ZoomBar(hasPrev: Boolean, hasNext: Boolean, onStep: (by: Int, keepZo
         IconButton(onClick = { onStep(-1, false) }, enabled = hasPrev) {
             Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, "Previous", tint = if (hasPrev) white else dim)
         }
+        // Greyed out at normal size: there's no zoom to keep.
         Row(
             Modifier
                 .clip(CircleShape)
                 .background(Color(0xE6282C30))
-                .border(1.5.dp, MaterialTheme.colorScheme.primary, CircleShape),
+                .border(1.5.dp, if (keepZoom) MaterialTheme.colorScheme.primary else Color(0xFF5F6368), CircleShape),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            IconButton(onClick = { onStep(-1, true) }, enabled = hasPrev) {
-                Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, "Previous, keeping the zoom", tint = if (hasPrev) white else dim)
+            val label = if (keepZoom) white else Color(0x66FFFFFF)
+            IconButton(onClick = { onStep(-1, true) }, enabled = keepZoom && hasPrev) {
+                Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, "Previous, keeping the zoom", tint = if (keepZoom && hasPrev) white else dim)
             }
-            Icon(Icons.Outlined.ZoomIn, null, tint = white, modifier = Modifier.size(18.dp))
-            Text("Keep zoom", color = white, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(start = 6.dp))
-            IconButton(onClick = { onStep(1, true) }, enabled = hasNext) {
-                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, "Next, keeping the zoom", tint = if (hasNext) white else dim)
+            Icon(Icons.Outlined.ZoomIn, null, tint = label, modifier = Modifier.size(18.dp))
+            Text("Keep zoom", color = label, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(start = 6.dp))
+            IconButton(onClick = { onStep(1, true) }, enabled = keepZoom && hasNext) {
+                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, "Next, keeping the zoom", tint = if (keepZoom && hasNext) white else dim)
             }
         }
         IconButton(onClick = { onStep(1, false) }, enabled = hasNext) {

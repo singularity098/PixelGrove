@@ -146,9 +146,10 @@ original; GIFs and JPEG XL are shown from it from the start. Browse API calls ta
 
 ### Viewer & slideshow
 - Zoom button, mouse-wheel zoom, pinch-zoom and swipe on mobile, keyboard navigation.
-- Zoomed in, a bottom bar steps to the previous/next photo resetting the zoom, or keeping
-  the same scale and pan ("Keep zoom", Shift+arrows) to compare takes; the neighbours'
-  originals are prefetched while zoomed so they show sharp at once.
+- A bottom bar steps to the previous/next photo; zoomed in, its "Keep zoom" arrows
+  (Shift+arrows) step keeping the same scale and pan to compare takes (greyed out at
+  normal size). The neighbours' originals are prefetched while zoomed so they show sharp
+  at once. It replaces the hover arrows at the photo's sides.
 - Actions: copy to clipboard (converted to PNG), download, share, info/metadata panel, favorite.
 - Slideshow from a photo or a folder: configurable interval, shuffle, include subfolders, include videos.
   As built (M8): full screen with a cross-fade, the next photo decoded before it's shown,
