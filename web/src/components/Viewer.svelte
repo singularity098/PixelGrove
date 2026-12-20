@@ -18,6 +18,7 @@
   import Slideshow from './Slideshow.svelte';
   import StreamPlayer from './StreamPlayer.svelte';
   import { fitOrientation, releaseOnDestroy, streamed } from '../lib/video';
+  import { untrack } from 'svelte';
 
   let {
     items,
@@ -92,15 +93,41 @@
   let wantOriginal = $state(false);
   let gestureActive = $state(false);
 
-  // Reset zoom when the item changes, and prefetch neighbours.
+  // "Keep zoom" moves to a neighbour at the same zoom and position, to compare takes.
+  let carried: { id: number; scale: number; tx: number; ty: number } | null = null;
+
+  // Reset zoom when the item changes (or carry it over), and prefetch neighbours.
   $effect(() => {
-    item.id;
-    resetZoom();
-    wantOriginal = false;
+    const id = item.id;
+    untrack(() => {
+      const c = carried;
+      carried = null;
+      if (c?.id === id) {
+        stopGlide();
+        scale = c.scale;
+        tx = c.tx;
+        ty = c.ty;
+        clampPan();
+        wantOriginal = scale > 1.5;
+      } else {
+        resetZoom();
+        wantOriginal = false;
+      }
+    });
     for (const neighbour of [items[index + 1], items[index - 1]]) {
       if (neighbour?.kind === 'image') new Image().src = still(neighbour);
     }
     if (index >= items.length - 3 && items.length < total) onneedmore();
+  });
+
+  // While zoomed in on the original, fetch the neighbours' originals too, so stepping
+  // through takes with "keep zoom" shows each sharp straight away.
+  $effect(() => {
+    if (!wantOriginal || item.kind !== 'image') return;
+    for (const neighbour of [items[index + 1], items[index - 1]]) {
+      const file = neighbour?.kind === 'image' && urls.file(neighbour);
+      if (file) new Image().src = file;
+    }
   });
 
   // Details back the info panel and the favorite button.
@@ -212,6 +239,14 @@
   const hasNext = $derived(index < items.length - 1);
   const prev = () => hasPrev && onindex(index - 1);
   const next = () => hasNext && onindex(index + 1);
+  // Videos can't zoom, so stepping onto one with "keep zoom" just resets.
+  function keepZoom(to: number) {
+    const target = items[to];
+    if (!target) return;
+    if (target.kind === 'image' && scale > 1) carried = { id: target.id, scale, tx, ty };
+    onindex(to);
+  }
+  const zoomBar = $derived(item.kind === 'image' && scale > 1);
 
   /** Zooms to `target` keeping the stage point (px, py) (relative to centre) fixed. */
   function zoomTo(target: number, px = 0, py = 0) {
@@ -249,7 +284,7 @@
   }
 
   function ondblclick(event: MouseEvent) {
-    if (item.kind !== 'image') return;
+    if (item.kind !== 'image' || (event.target as Element).closest('.zoom-bar')) return;
     if (scale > 1) resetZoom();
     else zoomTo(2.5, ...stagePoint(event.clientX, event.clientY));
   }
@@ -321,7 +356,7 @@
     menu = false;
     stopGlide();
     // Buttons on the photo (previous/next) need their own clicks, so don't capture.
-    if (item.kind !== 'image' || event.button !== 0 || (event.target as Element).closest('button')) return;
+    if (item.kind !== 'image' || event.button !== 0 || (event.target as Element).closest('button, .zoom-bar')) return;
     (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
     pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
     gestureActive = true;
@@ -383,10 +418,14 @@
         else if (closable) onclose();
         break;
       case 'ArrowLeft':
-        prev();
+        if (event.shiftKey) {
+          if (hasPrev) keepZoom(index - 1);
+        } else prev();
         break;
       case 'ArrowRight':
-        next();
+        if (event.shiftKey) {
+          if (hasNext) keepZoom(index + 1);
+        } else next();
         break;
       case '+':
       case '=':
@@ -552,6 +591,19 @@
       {#if hasNext}
         <button class="nav right" onclick={next} aria-label="Next"><Icon name="right" size={28} /></button>
       {/if}
+
+      {#if zoomBar && total > 1}
+        <!-- Zoomed in: step through photos either resetting the zoom or keeping it. -->
+        <div class="zoom-bar" role="toolbar" aria-label="Zoomed navigation">
+          <button class="round" onclick={prev} disabled={!hasPrev} aria-label="Previous" title="Previous (←)"><Icon name="left" /></button>
+          <div class="keep">
+            <button onclick={() => keepZoom(index - 1)} disabled={!hasPrev} aria-label="Previous, keeping the zoom" title="Previous, keeping the zoom (Shift+←)"><Icon name="left" /></button>
+            <span class="keep-label"><Icon name="zoomIn" size={16} />Keep zoom</span>
+            <button onclick={() => keepZoom(index + 1)} disabled={!hasNext} aria-label="Next, keeping the zoom" title="Next, keeping the zoom (Shift+→)"><Icon name="right" /></button>
+          </div>
+          <button class="round" onclick={next} disabled={!hasNext} aria-label="Next" title="Next (→)"><Icon name="right" /></button>
+        </div>
+      {/if}
     </div>
 
     {#if showInfo}
@@ -605,7 +657,7 @@
     {/if}
   </div>
 
-  {#if toast}<div class="toast" role="status">{toast}</div>{/if}
+  {#if toast}<div class="toast" class:raised={zoomBar && total > 1} role="status">{toast}</div>{/if}
   {#if sharing}
     <ShareDialog target={{ media_id: item.id, name: item.name }} onclose={() => (sharing = false)} />
   {/if}
@@ -820,6 +872,73 @@
     font-size: 0.9rem;
   }
 
+  .toast.raised {
+    bottom: calc(96px + env(safe-area-inset-bottom));
+  }
+
+  .zoom-bar {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    padding: 24px 12px calc(14px + env(safe-area-inset-bottom));
+    background: linear-gradient(transparent, rgb(0 0 0 / 0.6));
+    pointer-events: none;
+  }
+
+  .zoom-bar > * {
+    pointer-events: auto;
+  }
+
+  .zoom-bar button {
+    width: 44px;
+    height: 44px;
+    display: grid;
+    place-items: center;
+    padding: 0;
+    border: 0;
+    border-radius: 999px;
+    color: #fff;
+    background: transparent;
+  }
+
+  .zoom-bar button.round {
+    background: rgb(0 0 0 / 0.45);
+  }
+
+  @media (hover: hover) {
+    .zoom-bar button:not(:disabled):hover {
+      background: rgb(255 255 255 / 0.18);
+    }
+  }
+
+  .zoom-bar button:disabled {
+    opacity: 0.35;
+  }
+
+  .keep {
+    display: flex;
+    align-items: center;
+    border-radius: 999px;
+    background: rgb(40 44 48 / 0.9);
+    box-shadow: inset 0 0 0 1.5px var(--accent);
+  }
+
+  .keep-label {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 0 4px;
+    font-size: 0.85rem;
+    white-space: nowrap;
+    color: #e8eaed;
+  }
+
   .more-menu {
     display: contents;
   }
@@ -884,6 +1003,7 @@
       border-left: 0;
       border-top: 1px solid #2c3137;
       border-radius: 16px 16px 0 0;
+      z-index: 3;
     }
 
     .nav {

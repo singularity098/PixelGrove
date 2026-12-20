@@ -34,6 +34,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -64,6 +65,29 @@ import kotlin.math.min
 
 private const val MAX_SCALE = 8f
 
+/** A photo's zoom: its scale, and how far it is panned from the centre (in pixels). */
+data class Zoom(val scale: Float, val offset: Offset) {
+    companion object {
+        val None = Zoom(1f, Offset.Zero)
+    }
+}
+
+/**
+ * Carries the zoom from one photo to the next for the viewer's "keep zoom" buttons: the
+ * page on screen reports its zoom into `now`, and the page stepped to takes `next`.
+ */
+class ZoomCarry {
+    var now = Zoom.None
+    private var next: Pair<Long, Zoom>? = null
+
+    fun carryTo(id: Long) {
+        next = id to now
+    }
+
+    /** The zoom to start `id` at, once: null to start at normal size. */
+    fun take(id: Long): Zoom? = next?.takeIf { it.first == id }?.second.also { next = null }
+}
+
 /**
  * A photo that zooms (pinch, double tap) and pans. It shows the 2048 px preview, and
  * switches to the full-resolution original once zoomed in. One finger only pans while
@@ -76,6 +100,9 @@ fun ZoomableImage(
     onZoomed: (Boolean) -> Unit,
     /** A playing animation (GIF, animated WebP) shown in place of the still preview. */
     animation: Drawable? = null,
+    /** The page on screen; the others go back to normal size, so steps start unzoomed. */
+    current: Boolean = true,
+    carry: ZoomCarry? = null,
 ) {
     val scope = rememberCoroutineScope()
     var scale by remember { mutableFloatStateOf(1f) }
@@ -96,12 +123,25 @@ fun ZoomableImage(
             Native.path(item.id, item.trash)?.let { original = Thumbnails.original(it) }
         }
     }
-    LaunchedEffect(scale > 1.01f) { onZoomed(scale > 1.01f) }
+    LaunchedEffect(scale > 1.01f, current) { if (current) onZoomed(scale > 1.01f) }
 
     fun clamp(o: Offset, s: Float): Offset {
         val maxX = size.width * (s - 1) / 2
         val maxY = size.height * (s - 1) / 2
         return Offset(o.x.coerceIn(-maxX, maxX), o.y.coerceIn(-maxY, maxY))
+    }
+
+    LaunchedEffect(current) {
+        if (!current) {
+            scale = 1f
+            offset = Offset.Zero
+            return@LaunchedEffect
+        }
+        carry?.take(item.id)?.let {
+            scale = it.scale
+            offset = if (size == IntSize.Zero) it.offset else clamp(it.offset, it.scale)
+        }
+        if (carry != null) snapshotFlow { Zoom(scale, offset) }.collect { carry.now = it }
     }
 
     fun animateTo(targetScale: Float, focus: Offset) {
@@ -213,8 +253,10 @@ fun AnimatedImage(
     item: app.pixelg.core.MediaItem,
     onTap: () -> Unit,
     onZoomed: (Boolean) -> Unit,
+    current: Boolean = true,
+    carry: ZoomCarry? = null,
 ) {
-    ZoomableImage(item, onTap, onZoomed, animation = rememberAnimation(item, 2048))
+    ZoomableImage(item, onTap, onZoomed, animation = rememberAnimation(item, 2048), current = current, carry = carry)
 }
 
 /**

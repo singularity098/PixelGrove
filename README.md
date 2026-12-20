@@ -184,6 +184,11 @@ In the photo viewer: ← → step, **+** / **−** zoom, **i** info, **f** favor
 **Delete** moves to the trash and **Shift+Delete** deletes for good (after asking), Esc
 closes. On phones, swipe to step, pinch or double-tap to zoom, and fling zoomed photos.
 
+Zoomed in, a bar at the bottom steps to the previous or next photo either at normal size
+(the outer arrows) or at the same zoom and position (**Keep zoom**, or **Shift+← →**), to
+compare takes of the same shot (say, everyone's faces in a burst) without zooming out and
+in again. PixelG has the same bar while its top bar is showing (tap the photo).
+
 ## Slideshow
 
 Start a slideshow from any folder (**Slideshow** next to the folder name, also on shared

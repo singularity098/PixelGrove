@@ -15,7 +15,7 @@ Everything the web UI does for a library: **Photos** (folders, Android style, so
 (clustered), **Search**, **Favorites**, **File View** (the real folder tree, with a
 filter), **Trash** (30 days, restore / delete forever / empty), hiding photos and
 folders with "Show hidden", the viewer (pinch / double-tap zoom with the full-resolution
-original when zoomed, info panel, video playback with Media3 — MP4, MOV, WebM and MKV),
+original when zoomed, and "keep zoom" to step to the next photo at the same zoom, info panel, video playback with Media3 — MP4, MOV, WebM and MKV),
 slideshows (interval, shuffle, videos, subfolders), the nine colour themes, and
 Settings (media folders with a folder browser, rescan, library status, thumbnail
 cache). Plus, on the phone:

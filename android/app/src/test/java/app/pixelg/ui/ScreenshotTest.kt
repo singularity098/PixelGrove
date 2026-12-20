@@ -11,6 +11,7 @@ import app.pixelg.core.Engine
 import app.pixelg.core.Library
 import app.pixelg.core.Prefs
 import app.pixelg.ui.theme.PixelGTheme
+import androidx.compose.ui.test.doubleClick
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.performTouchInput
 import com.github.takahirom.roborazzi.captureRoboImage
@@ -98,6 +99,13 @@ class ScreenshotTest {
         compose.onAllNodes(hasContentDescription(firstItem.name))[0].performClick()
         settle(3000)
         shot("viewer")
+        // Zoomed in, a bottom bar steps to the next photo at the same zoom ("keep zoom").
+        compose.onAllNodes(hasContentDescription(firstItem.name))[0].performTouchInput { doubleClick() }
+        settle(1500)
+        shot("viewer-zoomed")
+        compose.onAllNodes(hasContentDescription("Next, keeping the zoom"))[0].performClick()
+        settle(2000)
+        shot("viewer-keep-zoom")
         compose.onAllNodes(hasContentDescription("Info"))[0].performClick()
         settle(1500)
         shot("info")

@@ -9,6 +9,13 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.draw.clip
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.ZoomIn
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -123,6 +130,16 @@ fun ViewerScreen() {
     var moving by remember { mutableStateOf<Boolean?>(null) } // move = true, copy = false
     var confirm by remember { mutableStateOf<String?>(null) }
     val current: MediaItem? = items.getOrNull(pager.currentPage)
+    val zoomCarry = remember { ZoomCarry() }
+
+    /** Steps to a neighbour, at normal size or (`keepZoom`) at the same zoom and place. */
+    fun step(by: Int, keepZoom: Boolean) {
+        val target = pager.currentPage + by
+        val item = items.getOrNull(target) ?: return
+        if (keepZoom && !item.isVideo) zoomCarry.carryTo(item.id)
+        // No sliding: a zoomed photo jumping in place compares better.
+        scope.launch { pager.scrollToPage(target) }
+    }
 
     if (items.isEmpty()) {
         LaunchedEffect(Unit) { nav.popBackStack() }
@@ -169,10 +186,23 @@ fun ViewerScreen() {
                     VideoPlayer(item, playing, fullscreen = playing && fullscreen, onFullscreen = { fullscreen = it })
                 }
             } else if (isAnimatable(item.name)) {
-                AnimatedImage(item, onTap = { controls = !controls }, onZoomed = { zoomed = it })
+                AnimatedImage(item, onTap = { controls = !controls }, onZoomed = { zoomed = it }, current = page == pager.currentPage, carry = zoomCarry)
             } else {
-                ZoomableImage(item, onTap = { controls = !controls }, onZoomed = { zoomed = it })
+                ZoomableImage(item, onTap = { controls = !controls }, onZoomed = { zoomed = it }, current = page == pager.currentPage, carry = zoomCarry)
             }
+        }
+
+        // Zoomed in: step through photos either resetting the zoom or keeping it, to
+        // compare takes (say, everyone's faces in a burst) without zooming in again.
+        AnimatedVisibility(
+            controls && zoomed && !fullscreen && current?.isVideo == false && list.count > 1,
+            enter = fadeIn(), exit = fadeOut(), modifier = Modifier.align(Alignment.BottomCenter),
+        ) {
+            ZoomBar(
+                hasPrev = pager.currentPage > 0,
+                hasNext = pager.currentPage < items.size - 1,
+                onStep = ::step,
+            )
         }
 
         AnimatedVisibility(controls && !fullscreen, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.align(Alignment.TopCenter)) {
@@ -332,6 +362,44 @@ fun ViewerScreen() {
                 onDismiss = { confirm = null },
                 onConfirm = { act { Library.deleteForever(item.id); removed(item.id) } },
             )
+        }
+    }
+}
+
+@Composable
+private fun ZoomBar(hasPrev: Boolean, hasNext: Boolean, onStep: (by: Int, keepZoom: Boolean) -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .background(Color(0x99000000))
+            .navigationBarsPadding()
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        val white = Color.White
+        val dim = Color(0x59FFFFFF)
+        IconButton(onClick = { onStep(-1, false) }, enabled = hasPrev) {
+            Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, "Previous", tint = if (hasPrev) white else dim)
+        }
+        Row(
+            Modifier
+                .clip(CircleShape)
+                .background(Color(0xE6282C30))
+                .border(1.5.dp, MaterialTheme.colorScheme.primary, CircleShape),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconButton(onClick = { onStep(-1, true) }, enabled = hasPrev) {
+                Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, "Previous, keeping the zoom", tint = if (hasPrev) white else dim)
+            }
+            Icon(Icons.Outlined.ZoomIn, null, tint = white, modifier = Modifier.size(18.dp))
+            Text("Keep zoom", color = white, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(start = 6.dp))
+            IconButton(onClick = { onStep(1, true) }, enabled = hasNext) {
+                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, "Next, keeping the zoom", tint = if (hasNext) white else dim)
+            }
+        }
+        IconButton(onClick = { onStep(1, false) }, enabled = hasNext) {
+            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, "Next", tint = if (hasNext) white else dim)
         }
     }
 }
