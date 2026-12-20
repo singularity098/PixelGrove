@@ -1,13 +1,11 @@
 name: Fuzz
 
-# A short fuzzing session for every target: on pushes that touch the Rust code, weekly,
-# and on demand. Longer sessions run locally (see fuzz/README.md).
+# A short fuzzing session for every target, on pushes that touch the Rust code and on
+# demand (no schedule). Longer sessions run locally (see fuzz/README.md).
 on:
   push:
     branches: [main]
     paths: ["src/**", "fuzz/**", "Cargo.*", ".github/workflows/fuzz.yml"]
-  schedule:
-    - cron: "17 3 * * 0"
   workflow_dispatch:
     inputs:
       seconds:

@@ -302,9 +302,9 @@ cd web && npm install && npm run dev
 
 Checks run in CI: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`,
 `cargo test`, and `npm run check && npm run build` in `web/`. A separate workflow
-fuzzes every target for two minutes after pushes that touch the Rust code, and weekly;
-see [`fuzz/README.md`](fuzz/README.md) for running the fuzzers locally (nightly Rust and
-`cargo-fuzz`).
+fuzzes every target for two minutes after pushes that touch the Rust code (and when
+started by hand); see [`fuzz/README.md`](fuzz/README.md) for running the fuzzers locally
+(nightly Rust and `cargo-fuzz`).
 
 To benchmark the indexer, generate a synthetic library and point a release build at it:
 

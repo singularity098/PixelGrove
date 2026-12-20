@@ -203,6 +203,10 @@ cd web && npm ci && npm run check && npm run build   # check = svelte-check --fa
   scans at boot would kill it again). New calls into third-party decoders or parsers go
   through `guard::contain`. Size-field arithmetic in our own box/atom walkers must be
   checked (`checked_add`, or compare against `end - pos`): a 64-bit size can wrap.
+- jpeg-decoder fills in missing scan data instead of failing, so a tiny file declaring
+  65535×65535 decodes (slowly) to grey. `decode_jpeg` refuses more than 512 pixels per
+  byte (one bit per 8×8 block, the least a Huffman JPEG can spend). The Fuzz workflow
+  has no schedule, by the owner's choice: it runs on pushes and by hand only.
 - r2d2's idle/lifetime reaper keeps the pool's threads alive after the pool is
   dropped; `Db` turns it off (it leaked 3 threads per test app).
 - No KVM in the cloud sessions, so no Android emulator: verify PixelG with the JVM unit

@@ -246,8 +246,8 @@ fn render_unguarded(
     let file_size = std::fs::metadata(path)?.len();
     let pixels = match ext.as_str() {
         "jpg" | "jpeg" => match embedded_preview(path, variant)? {
-            Some(preview) => decode_jpeg(std::io::Cursor::new(preview), variant)?,
-            None => decode_jpeg(File::open(path)?, variant)?,
+            Some(preview) => decode_jpeg(&preview[..], preview.len() as u64, variant)?,
+            None => decode_jpeg(BufReader::new(File::open(path)?), file_size, variant)?,
         },
         // PixelG: Android has no JPEG XL decoder, so it's always converted. Its
         // orientation is in the image header: rendered pixels come out upright, a
@@ -258,7 +258,7 @@ fn render_unguarded(
                 orientation: o,
             } => {
                 orientation = o;
-                decode_jpeg(std::io::Cursor::new(jpeg), variant)?
+                decode_jpeg(&jpeg[..], jpeg.len() as u64, variant)?
             }
             crate::jxl::Decoded::Rgb {
                 width,
@@ -402,10 +402,23 @@ struct Pixels {
     data: Vec<u8>,
 }
 
-fn decode_jpeg(source: impl std::io::Read, variant: Variant) -> Result<Pixels> {
-    let mut decoder = jpeg_decoder::Decoder::new(BufReader::new(source));
+/// Decodes `len` bytes of JPEG from `source` at the smallest scale that covers `variant`.
+fn decode_jpeg(source: impl std::io::Read, len: u64, variant: Variant) -> Result<Pixels> {
+    let mut decoder = jpeg_decoder::Decoder::new(source);
     decoder.read_info()?;
     let info = decoder.info().context("JPEG has no image info")?;
+    // Every 8×8 block of the full-resolution component costs at least one bit (its DC
+    // code), so a real JPEG holds at most 512 pixels per byte. The decoder fills in
+    // missing data rather than failing, so a few hundred bytes claiming 65535×65535
+    // would otherwise keep a core busy for 10+ seconds to draw a grey picture.
+    let pixels = u64::from(info.width) * u64::from(info.height);
+    if pixels > len.saturating_mul(MAX_PIXELS_PER_BYTE) {
+        bail!(
+            "JPEG claims {}×{} pixels but has only {len} bytes",
+            info.width,
+            info.height
+        );
+    }
     let (w, h) = variant.target(u32::from(info.width), u32::from(info.height));
     // Ask for at least the target size; the decoder picks the smallest DCT scale that
     // still covers it.
@@ -428,6 +441,9 @@ fn decode_jpeg(source: impl std::io::Read, variant: Variant) -> Result<Pixels> {
         data,
     })
 }
+
+/// One bit per 8×8 block: the most a valid Huffman-coded JPEG can hold.
+const MAX_PIXELS_PER_BYTE: u64 = 8 * 64;
 
 fn cmyk_to_rgb(cmyk: &[u8]) -> Vec<u8> {
     // jpeg-decoder returns Adobe CMYK already inverted, so each channel is (1 - ink).
@@ -704,6 +720,28 @@ mod tests {
         std::fs::write(&path, gradient_jpeg(4000, 3000)).unwrap();
         let thumb = render(&path, Variant::Thumb, 6).unwrap().unwrap();
         assert_eq!(dims(&thumb), (360, 480));
+    }
+
+    /// Found by fuzzing: a few hundred bytes claiming 26384×27248 (CMYK) and
+    /// 65035×64247 took the decoder 10–15 s each (in a release build) to draw grey.
+    #[test]
+    fn jpegs_claiming_more_pixels_than_their_bytes_allow_are_refused() {
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+        for name in ["huge-cmyk.jpg", "huge-dimensions.jpg"] {
+            let start = std::time::Instant::now();
+            let err = render(&fixtures.join(name), Variant::Thumb, 1).unwrap_err();
+            assert!(err.to_string().contains("claims"), "{name}: {err}");
+            assert!(
+                start.elapsed() < std::time::Duration::from_secs(1),
+                "{name}"
+            );
+        }
+        // Real flat pictures compress well, but nowhere near the bound.
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("flat.jpg");
+        std::fs::write(&path, solid_jpeg(4000, 3000, [40, 40, 40])).unwrap();
+        let thumb = render(&path, Variant::Thumb, 1).unwrap().unwrap();
+        assert_eq!(dims(&thumb), (480, 360));
     }
 
     #[test]
