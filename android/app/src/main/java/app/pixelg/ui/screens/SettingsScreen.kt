@@ -228,14 +228,7 @@ fun SettingsScreen() {
                 }
             }
 
-            Section("About") {
-                Text("PixelG ${BuildConfig.VERSION_NAME}")
-                Text(
-                    "The Android version of PixelGrove. The library engine is the same Rust code as the server, running inside the app: nothing leaves your phone (map tiles come from OpenStreetMap).",
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                TextButton(onClick = { about = true }) { Text("About PixelG") }
-            }
+            TextButton(onClick = { about = true }) { Text("About PixelG") }
         }
     }
 
@@ -262,6 +255,10 @@ private fun AboutDialog(onDismiss: () -> Unit) {
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Version ${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.bodyMedium)
+                Text(
+                    "The Android version of PixelGrove. The library engine is the same Rust code as the server, running inside the app: nothing leaves your phone (map tiles come from OpenStreetMap).",
+                    style = MaterialTheme.typography.bodySmall,
+                )
                 Text("Free software by", Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodySmall)
                 LunarMagmaLogo(Modifier.width(210.dp))
                 Text("PixelG and PixelGrove are under the MIT license.", Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodySmall)

@@ -230,5 +230,5 @@ cd web && npm ci && npm run check && npm run build   # check = svelte-check --fa
 
 ## Lunar Magma, About and the license
 
-- Lunar Magma is the name the owner publishes this software under (owner, 2026-12-21). An About dialog shows its logo: in the web UI at the end of Account and Settings (`components/AboutDialog.svelte`, coloured by classes because of the CSP), in PixelG under Settings → About (`ui/LunarMagma.kt`, in the theme's accent). The README uses `docs/lunar-magma/`.
+- Lunar Magma is the name the owner publishes this software under (owner, 2026-12-21). An About dialog shows its logo: in the web UI at the end of Account and Settings (`components/AboutDialog.svelte`, coloured by classes because of the CSP), in PixelG under Settings → About (`ui/LunarMagma.kt`, in the theme's accent). The README uses `docs/lunar-magma/`. Everything about the app (version, credits, paths, disclaimers) is in the dialog: Settings has only the button, no About section around it (owner, 2026-12-21).
 - PixelGrove and PixelG are MIT.

@@ -23,7 +23,6 @@
 
   let roots: MediaRoot[] = $state([]);
   let status = $state<Status | null>(null);
-  let version = $state('');
   let about = $state(false);
   let error = $state('');
 
@@ -52,7 +51,6 @@
   $effect(() => {
     loadRoots();
     loadStatus();
-    get<{ version: string }>('/health').then((h) => (version = h.version), () => {});
   });
 
   // While a scan runs, keep the numbers fresh.
@@ -213,9 +211,8 @@
     {/if}
   </form>
 
-  <h3>About</h3>
   <p class="muted small">
-    PixelGrove {version}. Other options (sign-in, preview cache, rescan interval, exclusions) are set with
+    Other options (sign-in, preview cache, rescan interval, exclusions) are set with
     environment variables or <code>/config/pixelgrove.toml</code>.
   </p>
   <button type="button" class="ghost small about" onclick={() => (about = true)}>About PixelGrove</button>
