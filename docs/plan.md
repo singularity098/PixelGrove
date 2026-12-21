@@ -17,7 +17,7 @@ decisions made while reviewing them and the plan for building v1.
 | Database | SQLite (WAL mode, FTS5) — one file in `/config` |
 | Packaging | Docker image (`linux/amd64` + `linux/arm64`) published to GHCR via GitHub Actions |
 | CI | GitHub Actions: `cargo fmt`, `clippy`, tests, frontend lint/build on every PR |
-| License | MIT (proposed — easy to change) |
+| License | MIT |
 
 ### Previews (no thumbnails on disk, unless asked for)
 1. Use the **embedded EXIF preview** when the file has one (most camera/phone JPEGs) — near-free.

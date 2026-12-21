@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -44,6 +45,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import android.os.Environment
@@ -57,6 +59,7 @@ import app.pixelg.core.Prefs
 import app.pixelg.core.ThumbnailCache
 import app.pixelg.thumbs.Thumbnails
 import app.pixelg.ui.AppBar
+import app.pixelg.ui.LunarMagmaLogo
 import app.pixelg.ui.ShowHidden
 import app.pixelg.ui.formatBytes
 import app.pixelg.ui.formatCount
@@ -93,6 +96,7 @@ fun SettingsScreen() {
     var roots by remember { mutableStateOf<List<MediaRoot>>(emptyList()) }
     var cache by remember { mutableStateOf<ThumbnailCache?>(null) }
     var browsing by remember { mutableStateOf(false) }
+    var about by remember { mutableStateOf(false) }
 
     suspend fun refresh() {
         runCatching { status = Library.status() }
@@ -230,9 +234,12 @@ fun SettingsScreen() {
                     "The Android version of PixelGrove. The library engine is the same Rust code as the server, running inside the app: nothing leaves your phone (map tiles come from OpenStreetMap).",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                TextButton(onClick = { about = true }) { Text("About PixelG") }
             }
         }
     }
+
+    if (about) AboutDialog(onDismiss = { about = false })
 
     if (browsing) {
         DirectoryPicker(onDismiss = { browsing = false }) { path ->
@@ -243,6 +250,28 @@ fun SettingsScreen() {
             }
         }
     }
+}
+
+/** What PixelG is, who makes it and the licence. */
+@Composable
+private fun AboutDialog(onDismiss: () -> Unit) {
+    val uri = LocalUriHandler.current
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("PixelG") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Version ${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.bodyMedium)
+                Text("Free software by", Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodySmall)
+                LunarMagmaLogo(Modifier.width(210.dp))
+                Text("PixelG and PixelGrove are under the MIT license.", Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodySmall)
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } },
+        dismissButton = {
+            TextButton(onClick = { runCatching { uri.openUri("https://github.com/singularity098/PixelGrove") } }) { Text("PixelGrove on GitHub") }
+        },
+    )
 }
 
 /** Picks a directory on the phone's storage to add as a media folder. */

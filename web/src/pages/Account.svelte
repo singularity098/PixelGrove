@@ -1,4 +1,5 @@
 <script lang="ts">
+  import AboutDialog from '../components/AboutDialog.svelte';
   import { display } from '../lib/display.svelte';
   import { post, type User } from '../lib/api';
   import { currentTheme, setTheme, THEMES } from '../theme';
@@ -12,6 +13,7 @@
   let error = $state('');
   let busy = $state(false);
   let theme = $state(currentTheme());
+  let about = $state(false);
 
   function chooseTheme(id: string) {
     theme = id;
@@ -82,9 +84,19 @@
     <input type="checkbox" checked={display.namesOnCovers} onchange={(e) => display.setNamesOnCovers(e.currentTarget.checked)} />
     Show folder names over their covers
   </label>
+  <button type="button" class="ghost small about" onclick={() => (about = true)}>About PixelGrove</button>
 </section>
 
+{#if about}
+  <AboutDialog onclose={() => (about = false)} />
+{/if}
+
 <style>
+  .about {
+    margin: 28px 0 0;
+    color: var(--text-muted);
+  }
+
   .toggle {
     display: flex;
     align-items: center;

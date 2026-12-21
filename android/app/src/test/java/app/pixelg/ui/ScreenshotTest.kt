@@ -3,9 +3,11 @@ package app.pixelg.ui
 import android.os.Environment
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ApplicationProvider
 import app.pixelg.core.Engine
 import app.pixelg.core.Library
@@ -127,6 +129,13 @@ class ScreenshotTest {
             compose.onAllNodes(hasText(label))[0].performClick()
             settle(3000)
             shot(name)
+            if (name == "settings") {
+                compose.onNode(hasText("About PixelG")).performScrollTo().performClick()
+                settle(500)
+                compose.onNode(isDialog()).captureRoboImage(File(out, "about.png").path)
+                compose.onNode(hasText("Close")).performClick()
+                settle(500)
+            }
         }
         // A folder opened from File View shows its subfolders as boxes.
         val top = runBlocking { Library.treeTops().first() }

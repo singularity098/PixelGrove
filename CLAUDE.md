@@ -227,3 +227,8 @@ cd web && npm ci && npm run check && npm run build   # check = svelte-check --fa
   on the JVM; `Prefs` uses `@set:JvmName`.
 - Shell safety: don't `rm -rf` variables or top-level paths in commands; the session's
   safety check blocks them (and blocks the whole command, including edits in it).
+
+## Lunar Magma, About and the license
+
+- Lunar Magma is the name the owner publishes this software under (owner, 2026-12-21). An About dialog shows its logo: in the web UI at the end of Account and Settings (`components/AboutDialog.svelte`, coloured by classes because of the CSP), in PixelG under Settings → About (`ui/LunarMagma.kt`, in the theme's accent). The README uses `docs/lunar-magma/`.
+- PixelGrove and PixelG are MIT.

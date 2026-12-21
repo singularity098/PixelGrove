@@ -1,4 +1,5 @@
 <script lang="ts">
+  import AboutDialog from '../components/AboutDialog.svelte';
   import Icon from '../components/Icon.svelte';
   import { del, get, post } from '../lib/api';
 
@@ -23,6 +24,7 @@
   let roots: MediaRoot[] = $state([]);
   let status = $state<Status | null>(null);
   let version = $state('');
+  let about = $state(false);
   let error = $state('');
 
   let newPath = $state('');
@@ -216,9 +218,19 @@
     PixelGrove {version}. Other options (sign-in, preview cache, rescan interval, exclusions) are set with
     environment variables or <code>/config/pixelgrove.toml</code>.
   </p>
+  <button type="button" class="ghost small about" onclick={() => (about = true)}>About PixelGrove</button>
 </section>
 
+{#if about}
+  <AboutDialog onclose={() => (about = false)} />
+{/if}
+
 <style>
+  .about {
+    margin: 6px 0 0;
+    color: var(--text-muted);
+  }
+
   h3 {
     margin: 28px 0 10px;
   }

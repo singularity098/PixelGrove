@@ -328,3 +328,11 @@ UI in the single `pixelgrove` binary.
 [MIT](LICENSE). The Docker image also contains FFmpeg (LGPL 2.1 or later), built from its
 official source with only the parts needed for video thumbnails and MKV playback (see the
 Dockerfile). Place data © GeoNames (CC BY 4.0); map data © OpenStreetMap contributors.
+
+<p align="center">
+  <sub>PixelGrove is free software by</sub><br><br>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/lunar-magma/lunar-magma-dark.svg">
+    <img src="docs/lunar-magma/lunar-magma-light.svg" alt="Lunar Magma" width="200">
+  </picture>
+</p>
