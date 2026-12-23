@@ -90,5 +90,5 @@ jobs:
           if [ "$APP_CHANNEL" = release ]; then tag=$APP_VERSION; else tag=edge; fi
           export APP_NOTES="The server is a Docker image: \`docker pull $image:$tag\`"
           mkdir dist
-          cp artifacts/*/*.apk dist/
+          find artifacts -name '*.apk' -exec cp -t dist {} +
           .github/scripts/publish-release.sh "Android (PixelG)=dist/*.apk"
