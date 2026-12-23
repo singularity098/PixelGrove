@@ -55,6 +55,8 @@ walkdir = "2.5.0"
 # Android refuses to load a library like that with System.loadLibrary. Bionic's own
 # allocator (Scudo) serves PixelG instead.
 [target.'cfg(not(target_os = "android"))'.dependencies]
+# The update check (PixelG has its own). 3.6 would bring aws-lc, a C build.
+ureq = "~3.5"
 libmimalloc-sys = { version = "0.1.49", features = ["extended"] }
 mimalloc = { version = "0.1.52", default-features = false }
 

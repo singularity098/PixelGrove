@@ -48,8 +48,21 @@ android {
         // Android 11: MediaStore generations, All files access, ThumbnailUtils for HEIC.
         minSdk = 30
         targetSdk = 36
-        versionCode = 1
+        // CI's build number, so every build installs over the ones before.
+        val appBuild = System.getenv("APP_BUILD")?.toIntOrNull() ?: 0
+        val channel = System.getenv("APP_CHANNEL")?.takeIf { it.isNotEmpty() && appBuild > 0 } ?: "local"
+        val version = System.getenv("PIXELG_VERSION_NAME") ?: cargoVersion
+        val line = when (channel) {
+            "release" -> "Version $version · Build $appBuild"
+            "dev" -> "Version $version · Build $appBuild · Dev"
+            else -> "Version $version · Local build"
+        }
+        versionCode = maxOf(appBuild, 1)
         versionName = appVersion
+        buildConfigField("String", "APP_VERSION", "\"$version\"")
+        buildConfigField("int", "BUILD_NUMBER", "$appBuild")
+        buildConfigField("String", "CHANNEL", "\"$channel\"")
+        buildConfigField("String", "VERSION_LINE", "\"$line\"")
         ndk { abiFilters += abis }
     }
 

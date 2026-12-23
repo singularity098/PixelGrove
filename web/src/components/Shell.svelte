@@ -9,11 +9,18 @@
   import ColumnsButton from './ColumnsButton.svelte';
   import ThemeMenu from './ThemeMenu.svelte';
   import Logo from './Logo.svelte';
+  import { about, changeUpdates, loadAbout } from '../lib/about.svelte';
 
   let { user, children }: { user: User; children: Snippet } = $props();
 
   // View-only accounts have nothing hidden of their own to show.
   const canHide = $derived(user.role !== 'viewer');
+  // Admins hear of a newer build; nobody else is told.
+  $effect(() => {
+    if (user.role === 'admin') loadAbout();
+  });
+  const update = $derived(user.role === 'admin' ? about.updates?.notice : null);
+
   let toggling = $state(false);
   async function toggleShowHidden() {
     toggling = true;
@@ -274,11 +281,38 @@
   </nav>
 
   <main>
+    {#if update}
+      <div class="update" role="status">
+        <span>PixelGrove {update.version} build {update.build} is out</span>
+        <a href={update.url} target="_blank" rel="noopener">Open</a>
+        <button class="ghost small" onclick={() => changeUpdates({ dismiss: true })}>Dismiss</button>
+      </div>
+    {/if}
     {@render children()}
   </main>
 </div>
 
 <style>
+  .update {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+    gap: 12px;
+    padding: 6px 12px;
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+    font-size: 0.9rem;
+  }
+
+  .update span {
+    margin-right: auto;
+  }
+
+  .update a {
+    color: var(--accent);
+  }
+
   .shell {
     --header-h: 56px;
     --sidebar-w: 232px;

@@ -16,6 +16,7 @@ mod shares;
 mod timeline;
 mod trash;
 mod users;
+mod version;
 
 use std::net::{IpAddr, SocketAddr};
 
@@ -103,6 +104,12 @@ pub fn router() -> Router<AppState> {
         .route("/trash/{id}/preview/{variant}", get(trash::preview))
         .route("/trash/{id}/file", get(trash::file))
         .route("/storage", get(library::storage))
+        // Signed in only: the public /health says no more than it did.
+        .route("/about", get(version::about))
+        .route(
+            "/settings/updates",
+            axum::routing::put(version::change_updates),
+        )
         .route("/explore", get(explore::explore))
         .route("/explore/items", get(explore::items))
         .route("/map/points", get(explore::map_points))

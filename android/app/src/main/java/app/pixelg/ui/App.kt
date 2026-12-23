@@ -6,6 +6,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -142,7 +145,14 @@ fun PixelGApp() {
                 }
             },
         ) {
-            NavHost(nav, startDestination = "photos") {
+            // A newer build's notice sits under the page (not over the viewer).
+            val notice = !fullScreen && UpdateCheck.state.notice.isNotEmpty()
+            Column {
+            NavHost(
+                nav,
+                startDestination = "photos",
+                modifier = Modifier.weight(1f).then(if (notice) Modifier.consumeWindowInsets(WindowInsets.navigationBars) else Modifier),
+            ) {
                 composable("photos") { PhotosScreen() }
                 composable(
                     "folder/{id}?tree={tree}",
@@ -172,6 +182,8 @@ fun PixelGApp() {
                 composable("settings") { SettingsScreen() }
                 composable("viewer") { ViewerScreen() }
                 composable("slideshow") { SlideshowScreen() }
+            }
+            if (notice) UpdateNotice()
             }
         }
     }

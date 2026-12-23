@@ -1,25 +1,24 @@
 <script lang="ts">
-  import { get } from '../lib/api';
+  import { about, loadAbout } from '../lib/about.svelte';
 
   /** What PixelGrove is, its version, who makes it (Lunar Magma) and its license. */
   let { onclose }: { onclose: () => void } = $props();
 
   const repo = 'https://github.com/singularity098/pixelgrove';
   let dialog = $state<HTMLDialogElement>();
-  let version = $state('');
 
   $effect(() => {
     dialog?.showModal();
   });
   $effect(() => {
-    get<{ version: string }>('/health').then((h) => (version = h.version), () => {});
+    loadAbout();
   });
 </script>
 
 <dialog bind:this={dialog} {onclose} aria-labelledby="about-title">
   <img src="/favicon.svg" alt="" width="64" height="64" />
   <h3 id="about-title">PixelGrove</h3>
-  <p class="muted small">Version {version}</p>
+  <p class="muted small">{about.line}</p>
   <p class="muted">Your own photo and video library.</p>
   <hr />
   <p class="muted small">Free software by</p>

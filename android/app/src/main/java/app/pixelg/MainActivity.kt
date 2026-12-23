@@ -42,6 +42,7 @@ import app.pixelg.core.Engine
 import app.pixelg.core.MediaSync
 import app.pixelg.core.Prefs
 import app.pixelg.ui.PixelGApp
+import app.pixelg.ui.UpdateCheck
 import app.pixelg.ui.theme.PixelGTheme
 import kotlinx.coroutines.launch
 
@@ -81,6 +82,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         hasStorage = Environment.isExternalStorageManager()
+        UpdateCheck.checkIfDue(this)
         if (Engine.started) {
             Engine.resume()
             MediaSync.observe(this)

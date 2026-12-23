@@ -16,6 +16,9 @@ RUN apk add --no-cache clang lld
 ARG TARGETPLATFORM
 RUN xx-apk add --no-cache musl-dev gcc
 WORKDIR /src
+# Which build this is (About, the startup log, the update check): set by CI.
+ARG APP_BUILD
+ARG APP_CHANNEL
 COPY Cargo.toml Cargo.lock ./
 COPY src/ src/
 COPY data/ data/

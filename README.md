@@ -44,6 +44,21 @@ An ultra-light, fast, self-hosted photo and video library written in Rust.
 <sub>The pictures in these screenshots are AI-generated, with made-up dates, cameras and
 places ([how they're made](scripts/screenshots/README.md)).</sub>
 
+## Downloads and updates
+
+No GitHub account needed:
+
+- Server: the Docker image `ghcr.io/singularity098/pixelgrove` (`latest`: the latest release;
+  `edge`: the newest code, less tested)
+- PixelG (Android): the [latest release](https://github.com/singularity098/pixelgrove/releases/latest)
+  or the [development build](https://github.com/singularity098/pixelgrove/releases/tag/dev)
+
+About shows the version and build. Once a day PixelGrove looks whether there's a newer build: the
+server tells admins only (turn it off in Settings → Updates, or pick development builds there),
+PixelG shows a notice (its Settings → Updates). The notice opens the release page; nothing is
+downloaded or installed, and nothing about you or your library is sent. Builds you compile
+yourself don't check unless you turn it on.
+
 ## Running with Docker
 
 Copy [docker-compose.example.yml](docker-compose.example.yml) to `docker-compose.yml`,

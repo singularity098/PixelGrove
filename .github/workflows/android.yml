@@ -1,9 +1,8 @@
 name: Android
 
+# On main and v* tags docker.yml calls this, so the APK and the image share one build number.
 on:
-  push:
-    branches: [main]
-    paths: ["android/**", "src/**", "data/**", "Cargo.toml", "Cargo.lock", ".github/workflows/android.yml"]
+  workflow_call:
   pull_request:
     paths: ["android/**", "src/**", "data/**", "Cargo.toml", "Cargo.lock", ".github/workflows/android.yml"]
   workflow_dispatch:
@@ -14,6 +13,9 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  # Only for docker.yml's pushes (whose run number this then is): others are local builds.
+  APP_BUILD: ${{ github.event_name == 'push' && github.run_number || '' }}
+  APP_CHANNEL: ${{ github.event_name == 'push' && (github.ref_type == 'tag' && 'release' || 'dev') || '' }}
   NDK_VERSION: 28.2.13676358
 
 jobs:

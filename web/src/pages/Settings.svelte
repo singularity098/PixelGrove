@@ -1,6 +1,7 @@
 <script lang="ts">
   import AboutDialog from '../components/AboutDialog.svelte';
   import Icon from '../components/Icon.svelte';
+  import { about as server, changeUpdates, loadAbout } from '../lib/about.svelte';
   import { del, get, post } from '../lib/api';
 
   type MediaRoot = {
@@ -24,6 +25,10 @@
   let roots: MediaRoot[] = $state([]);
   let status = $state<Status | null>(null);
   let about = $state(false);
+
+  $effect(() => {
+    loadAbout();
+  });
   let error = $state('');
 
   let newPath = $state('');
@@ -211,6 +216,19 @@
     {/if}
   </form>
 
+  {#if server.updates}
+    <h3>Updates</h3>
+    <p class="muted small">{server.line}</p>
+    <label class="toggle">
+      <input type="checkbox" checked={server.updates.check} onchange={(e) => changeUpdates({ check: e.currentTarget.checked })} />
+      Look once a day for a newer build (nothing is sent or installed)
+    </label>
+    <label class="toggle">
+      <input type="checkbox" checked={server.updates.dev} onchange={(e) => changeUpdates({ dev: e.currentTarget.checked })} />
+      Include development builds
+    </label>
+  {/if}
+
   <p class="muted small">
     Other options (sign-in, preview cache, rescan interval, exclusions) are set with
     environment variables or <code>/config/pixelgrove.toml</code>.
@@ -223,6 +241,17 @@
 {/if}
 
 <style>
+  .toggle {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 10px;
+  }
+
+  .toggle input {
+    width: auto;
+  }
+
   .about {
     margin: 6px 0 0;
     color: var(--text-muted);

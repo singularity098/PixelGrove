@@ -25,6 +25,8 @@ mod shares;
 mod testdata;
 mod thumbcache;
 mod trash;
+mod updates;
+mod version;
 mod video;
 
 use std::sync::Arc;
@@ -50,7 +52,7 @@ async fn run() -> Result<()> {
         None | Some("serve") => serve().await,
         Some("healthcheck") => healthcheck().await,
         Some("--version" | "-V") => {
-            println!("pixelgrove {}", server::VERSION);
+            println!("pixelgrove {}", version::line());
             Ok(())
         }
         Some(other) => bail!("unknown command `{other}` (expected `serve` or `healthcheck`)"),
@@ -75,6 +77,8 @@ async fn serve() -> Result<()> {
         .with_context(|| format!("binding {}", config.bind))?;
     tracing::info!(
         version = server::VERSION,
+        build = version::build(),
+        channel = version::channel(),
         bind = %config.bind,
         config_dir = %config.config_dir.display(),
         media_roots = ?config.media_roots,
@@ -91,6 +95,7 @@ async fn serve() -> Result<()> {
     let indexer = Indexer::new(db.clone(), &config)?;
     indexer.start();
     spawn_session_cleanup(db.clone());
+    updates::spawn(db.clone());
 
     let ffmpeg = video::Ffmpeg::detect(&config.ffmpeg).await;
     let disk_cache = match &config.thumbnail_cache {

@@ -228,6 +228,20 @@ cd web && npm ci && npm run check && npm run build   # check = svelte-check --fa
 - Shell safety: don't `rm -rf` variables or top-level paths in commands; the session's
   safety check blocks them (and blocks the whole command, including edits in it).
 
+## Versions, builds and updates
+
+(owner, 2026-12-23) The version is in `Cargo.toml`, the build is the `docker.yml` run number (never
+rename the file: that restarts the count), the channel release, dev or local (`APP_BUILD` /
+`APP_CHANNEL`: compile-time for the server, Docker build args in CI; Gradle for PixelG, where the
+build is the `versionCode` too). `docker.yml` calls `android.yml`, so both share one number, then
+publishes main to the rolling `dev` pre-release and a `v<version>` tag as a release
+(`.github/scripts/publish-release.sh`). About shows version and build (server: signed-in `/api/about`;
+the public `/health` gives the version only, as before: don't add to it without asking) and the
+startup log says them. The update check (`src/updates.rs`, admins only, stored in the `settings`
+table; `ui/Updates.kt` in PixelG) is daily, on by default except in local builds, only notifies and
+links, never downloads or installs. Keep Actions artifact names (Yoink follows them). Never create a
+version tag or release without asking.
+
 ## Lunar Magma, About and the license
 
 - Lunar Magma is the name the owner publishes this software under (owner, 2026-12-21). An About dialog shows its logo: in the web UI at the end of Account and Settings (`components/AboutDialog.svelte`, coloured by classes because of the CSP), in PixelG under Settings → About (`ui/LunarMagma.kt`, in the theme's accent). The README uses `docs/lunar-magma/`. Everything about the app (version, credits, paths, disclaimers) is in the dialog: Settings has only the button, no About section around it (owner, 2026-12-21).

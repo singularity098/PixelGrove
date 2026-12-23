@@ -49,6 +49,7 @@ import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import android.os.Environment
+import app.pixelg.ui.UpdateCheck
 import app.pixelg.BuildConfig
 import app.pixelg.core.Directories
 import app.pixelg.core.Engine
@@ -228,6 +229,16 @@ fun SettingsScreen() {
                 }
             }
 
+            Section("Updates") {
+                LaunchedEffect(Unit) { UpdateCheck.refresh(context) }
+                SwitchRow("Check for updates", "Once a day; a notice when there's a newer build. Nothing is sent or downloaded.", UpdateCheck.state.check) {
+                    UpdateCheck.setEnabled(context, it)
+                }
+                SwitchRow("Include development builds", "Every new build of the newest code: less tested.", UpdateCheck.state.dev) {
+                    UpdateCheck.setDev(context, it)
+                }
+            }
+
             TextButton(onClick = { about = true }) { Text("About PixelG") }
         }
     }
@@ -254,9 +265,9 @@ private fun AboutDialog(onDismiss: () -> Unit) {
         title = { Text("PixelG") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Version ${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.bodyMedium)
+                Text(BuildConfig.VERSION_LINE, style = MaterialTheme.typography.bodyMedium)
                 Text(
-                    "The Android version of PixelGrove. The library engine is the same Rust code as the server, running inside the app: nothing leaves your phone (map tiles come from OpenStreetMap).",
+                    "The Android version of PixelGrove. The library engine is the same Rust code as the server, running inside the app: your photos never leave your phone (the network is used for map tiles from OpenStreetMap and the update check).",
                     style = MaterialTheme.typography.bodySmall,
                 )
                 Text("Free software by", Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodySmall)
