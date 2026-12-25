@@ -19,6 +19,7 @@
   import StreamPlayer from './StreamPlayer.svelte';
   import { fitOrientation, releaseOnDestroy, streamed } from '../lib/video';
   import { untrack } from 'svelte';
+  import { SvelteSet } from 'svelte/reactivity';
 
   let {
     items,
@@ -114,20 +115,42 @@
         wantOriginal = false;
       }
     });
-    for (const neighbour of [items[index + 1], items[index - 1]]) {
-      if (neighbour?.kind === 'image') new Image().src = still(neighbour);
-    }
     if (index >= items.length - 3 && items.length < total) onneedmore();
   });
 
-  // While zoomed in on the original, fetch the neighbours' originals too, so stepping
-  // through takes with "keep zoom" shows each sharp straight away.
+  // Pictures fetched ahead: the neighbours' previews and, while zoomed in, the originals
+  // of this photo and its neighbours, so stepping through takes with "keep zoom" shows
+  // each sharp straight away. Holding on to them lets the page show them at once.
+  const held = new Map<string, HTMLImageElement>();
+  const loaded = new SvelteSet<string>();
   $effect(() => {
-    if (!wantOriginal || item.kind !== 'image') return;
+    const wanted = new Set<string>();
+    const file = item.kind === 'image' && wantOriginal && urls.file(item);
+    if (file) wanted.add(file);
     for (const neighbour of [items[index + 1], items[index - 1]]) {
-      const file = neighbour?.kind === 'image' && urls.file(neighbour);
-      if (file) new Image().src = file;
+      if (neighbour?.kind !== 'image') continue;
+      wanted.add(still(neighbour));
+      const theirs = file && urls.file(neighbour);
+      if (theirs) wanted.add(theirs);
     }
+    untrack(() => {
+      for (const url of held.keys()) {
+        if (wanted.has(url)) continue;
+        held.delete(url);
+        loaded.delete(url);
+      }
+      for (const url of wanted) {
+        if (held.has(url)) continue;
+        const img = new Image();
+        held.set(url, img);
+        img.onload = async () => {
+          // Decode the one on screen before swapping it in, so a pinch doesn't stutter.
+          if (url === file) await img.decode().catch(() => {});
+          if (held.get(url) === img) loaded.add(url);
+        };
+        img.src = url;
+      }
+    });
   });
 
   // Details back the info panel and the favorite button.
@@ -490,7 +513,10 @@
   function still(m: MediaItem): string {
     return (viewsOriginal(m.name) && urls.file(m)) || urls.large(m);
   }
-  const src = $derived(item.kind === 'image' ? (wantOriginal && original) || still(item) : (original ?? ''));
+  // The original only once it has loaded: until then the preview stays, not a blank.
+  const src = $derived(
+    item.kind === 'image' ? (wantOriginal && original && loaded.has(original) ? original : still(item)) : (original ?? ''),
+  );
   const download = $derived(urls.download(item));
 </script>
 
@@ -579,10 +605,12 @@
           <!-- svelte-ignore a11y_media_has_caption -->
           <video src={src} poster={urls.large(item)} controls autoplay playsinline use:releaseOnDestroy use:fitOrientation></video>
         {:else}
+          <!-- Decoded in step with the page, or a new photo starts with a blank frame. -->
           <img
             {src}
             alt={item.name}
             draggable="false"
+            decoding="sync"
             class:animate={!gestureActive && !gliding}
             style="transform: translate({tx}px, {ty}px) scale({scale})" />
         {/if}

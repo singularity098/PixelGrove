@@ -188,6 +188,11 @@ cd web && npm ci && npm run check && npm run build   # check = svelte-check --fa
   memory-hungry (~200–450 MB for 12 MP). Tests reach the decoder via `render_with`.
 - Compose `produceState(initial, keys)` keeps its old value when the keys change: a
   reused tile showed the previous picture. Reset `value` at the top of the producer.
+- Compose effects run after a page's first frame is drawn: state a page must start with
+  (the "keep zoom" carry) is applied while composing, and the step uses
+  `pager.requestScrollToPage` so both land in one frame. In the web viewer, a new `<img>`
+  with a big original paints black while it decodes: photos use `decoding="sync"` and
+  switch to the original only once it has loaded.
 - Back/Forward scroll restoration is manual (`lib/router.svelte.ts`) and keeps scrolling
   for up to 5 s while content loads; real input cancels it, but Playwright's
   programmatic scrolling doesn't, so wait it out in tests.

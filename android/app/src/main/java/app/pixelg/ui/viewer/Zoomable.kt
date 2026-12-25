@@ -37,6 +37,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
@@ -78,14 +79,18 @@ data class Zoom(val scale: Float, val offset: Offset) {
  */
 class ZoomCarry {
     var now = Zoom.None
-    private var next: Pair<Long, Zoom>? = null
+    private var next by mutableStateOf<Pair<Long, Zoom>?>(null)
 
     fun carryTo(id: Long) {
         next = id to now
     }
 
     /** The zoom to start `id` at, once: null to start at normal size. */
-    fun take(id: Long): Zoom? = next?.takeIf { it.first == id }?.second.also { next = null }
+    fun take(id: Long): Zoom? {
+        val (forId, zoom) = next ?: return null
+        next = null
+        return zoom.takeIf { forId == id }
+    }
 }
 
 /**
@@ -123,7 +128,6 @@ fun ZoomableImage(
             Native.path(item.id, item.trash)?.let { original = Thumbnails.original(it) }
         }
     }
-    LaunchedEffect(scale > 1.01f, current) { if (current) onZoomed(scale > 1.01f) }
 
     fun clamp(o: Offset, s: Float): Offset {
         val maxX = size.width * (s - 1) / 2
@@ -131,15 +135,21 @@ fun ZoomableImage(
         return Offset(o.x.coerceIn(-maxX, maxX), o.y.coerceIn(-maxY, maxY))
     }
 
+    // While composing, not in an effect: effects run after the page's first frame is drawn,
+    // which flashed the photo at normal size before the zoom arrived.
+    if (current) {
+        carry?.take(item.id)?.let {
+            scale = it.scale
+            offset = if (size == IntSize.Zero) it.offset else clamp(it.offset, it.scale)
+        }
+    }
+    val zoomed = scale > 1.01f
+    LaunchedEffect(zoomed, current) { if (current) onZoomed(zoomed) }
     LaunchedEffect(current) {
         if (!current) {
             scale = 1f
             offset = Offset.Zero
             return@LaunchedEffect
-        }
-        carry?.take(item.id)?.let {
-            scale = it.scale
-            offset = if (size == IntSize.Zero) it.offset else clamp(it.offset, it.scale)
         }
         if (carry != null) snapshotFlow { Zoom(scale, offset) }.collect { carry.now = it }
     }
@@ -161,6 +171,8 @@ fun ZoomableImage(
     Box(
         Modifier
             .fillMaxSize()
+            // The pager doesn't clip its pages: a zoomed one would cover its neighbours.
+            .clipToBounds()
             .onSizeChanged { size = it }
             .pointerInput(item.id) {
                 detectTapGestures(

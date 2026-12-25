@@ -138,8 +138,9 @@ fun ViewerScreen() {
         val target = pager.currentPage + by
         val item = items.getOrNull(target) ?: return
         if (keepZoom && !item.isVideo) zoomCarry.carryTo(item.id)
-        // No sliding: a zoomed photo jumping in place compares better.
-        scope.launch { pager.scrollToPage(target) }
+        // No sliding: a zoomed photo jumping in place compares better. Requested rather than
+        // launched, so the page changes in the same frame as the carried zoom.
+        pager.requestScrollToPage(target)
     }
 
     if (items.isEmpty()) {
