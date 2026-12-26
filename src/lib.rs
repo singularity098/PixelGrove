@@ -16,6 +16,7 @@ mod indexer;
 mod jxl;
 mod location;
 mod metadata;
+mod mounts;
 mod places;
 mod preview;
 mod scanner;
@@ -94,7 +95,7 @@ async fn serve() -> Result<()> {
     }
     let indexer = Indexer::new(db.clone(), &config)?;
     indexer.start();
-    spawn_session_cleanup(db.clone());
+    spawn_cleanup(db.clone());
     updates::spawn(db.clone());
 
     let ffmpeg = video::Ffmpeg::detect(&config.ffmpeg).await;
@@ -169,8 +170,8 @@ fn bootstrap_admin(db: &Db, config: &Config) -> Result<()> {
     Ok(())
 }
 
-/// Hourly housekeeping: expired sessions and trash older than 30 days.
-fn spawn_session_cleanup(db: Db) {
+/// Hourly housekeeping (first right away): expired sessions and trash older than 30 days.
+fn spawn_cleanup(db: Db) {
     tokio::spawn(async move {
         let mut interval = tokio::time::interval(Duration::from_secs(3600));
         loop {

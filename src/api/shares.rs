@@ -319,6 +319,16 @@ fn create_share(
     allow_download: bool,
 ) -> ApiResult<ShareView> {
     let not_found = || ApiError::status(StatusCode::NOT_FOUND, "Not found.");
+    // The answer names the item, so it must be one they can see.
+    let check_visible = |id: i64| {
+        let media = super::media::load(conn, id)?.ok_or_else(not_found)?;
+        if !user.can_access(Path::new(&media.folder_path))
+            || user.hidden.hides_media(conn, id, &media.folder_path)?
+        {
+            return Err(not_found());
+        }
+        Ok(())
+    };
     media_ids.sort_unstable();
     media_ids.dedup();
     if media_ids.len() > MAX_ITEMS {
@@ -338,18 +348,12 @@ fn create_share(
     let (media_id, folder_path) = match (media_id, folder_id) {
         (None, None) if !media_ids.is_empty() => {
             for &id in &media_ids {
-                let media = super::media::load(conn, id)?.ok_or_else(not_found)?;
-                if !user.can_access(Path::new(&media.folder_path)) {
-                    return Err(not_found());
-                }
+                check_visible(id)?;
             }
             (None, None)
         }
         (Some(id), None) if media_ids.is_empty() => {
-            let media = super::media::load(conn, id)?.ok_or_else(not_found)?;
-            if !user.can_access(Path::new(&media.folder_path)) {
-                return Err(not_found());
-            }
+            check_visible(id)?;
             (Some(id), None)
         }
         (None, Some(id)) if media_ids.is_empty() => {

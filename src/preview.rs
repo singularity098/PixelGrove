@@ -72,12 +72,15 @@ pub enum Preview {
 /// Generates previews with bounded concurrency and caches them in memory.
 pub struct Previews {
     cache: Mutex<SizedLru>,
-    permits: Semaphore,
+    /// How many previews are made at once. A permit goes along with the work, not with the
+    /// request: decoding can't be interrupted, so scrolling past (cancelled requests)
+    /// mustn't make room for more of it.
+    permits: Arc<Semaphore>,
     /// JPEG XL decodes (PixelG only: see `jxl::decodes`) one at a time: each holds the
     /// whole image in memory (a 12 megapixel photo peaks around 200-450 MB) and already
     /// uses every core. Taken before `permits`, so a grid of them doesn't hold up other
     /// previews.
-    jxl: Semaphore,
+    jxl: Arc<Semaphore>,
     /// Makes video thumbnails, when ffmpeg is installed.
     ffmpeg: Option<crate::video::Ffmpeg>,
     /// The optional thumbnail cache on disk.
@@ -98,8 +101,8 @@ impl Previews {
         let workers = std::thread::available_parallelism().map_or(2, NonZeroUsize::get);
         Self {
             cache: Mutex::new(SizedLru::new(cache_bytes)),
-            permits: Semaphore::new(workers),
-            jxl: Semaphore::new(1),
+            permits: Arc::new(Semaphore::new(workers)),
+            jxl: Arc::new(Semaphore::new(1)),
             ffmpeg: None,
             disk: None,
         }
@@ -183,29 +186,28 @@ impl Previews {
         if let Some(bytes) = self.cached(&key, path) {
             return Ok(Preview::Jpeg(bytes));
         }
-        let _jxl = if crate::jxl::decodes() && crate::jxl::is_jxl(path) {
-            Some(self.jxl.acquire().await?)
+        let jxl = if crate::jxl::decodes() && crate::jxl::is_jxl(path) {
+            Some(self.jxl.clone().acquire_owned().await?)
         } else {
             None
         };
-        let _permit = self.permits.acquire().await?;
+        let permit = self.permits.clone().acquire_owned().await?;
         // Another request may have produced it while we waited.
         if let Some(bytes) = self.cached(&key, path) {
             return Ok(Preview::Jpeg(bytes));
         }
-        let owned = path.to_path_buf();
-        let rendered = tokio::task::spawn_blocking(move || {
-            render(&owned, key.variant, orientation.unwrap_or(1))
-        })
-        .await??;
-        Ok(match rendered {
-            Some(jpeg) => {
+        let (this, path) = (self.clone(), path.to_path_buf());
+        tokio::task::spawn_blocking(move || {
+            let _permits = (permit, jxl);
+            let rendered = render(&path, key.variant, orientation.unwrap_or(1))?;
+            // Kept even if nobody is waiting for it any more: they may scroll back.
+            Ok(rendered.map_or(Preview::Original, |jpeg| {
                 let bytes = Bytes::from(jpeg);
-                self.store(key, path, bytes.clone());
+                this.store(key, &path, bytes.clone());
                 Preview::Jpeg(bytes)
-            }
-            None => Preview::Original,
+            }))
         })
+        .await?
     }
 }
 
@@ -617,6 +619,36 @@ mod tests {
     fn dims(jpeg: &[u8]) -> (usize, usize) {
         let size = imagesize::blob_size(jpeg).unwrap();
         (size.width, size.height)
+    }
+
+    #[tokio::test]
+    async fn cancelled_previews_count_against_the_limit_and_are_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("big.jpg");
+        std::fs::write(&path, gradient_jpeg(6000, 4000)).unwrap();
+        let previews = Arc::new(Previews::new(1 << 24));
+        let all = previews.permits.available_permits();
+        let key = Key {
+            media_id: 1,
+            variant: Variant::Large,
+            mtime: 0,
+            size: 1,
+        };
+        let request = previews.get(key, &path, None);
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_millis(1), request)
+                .await
+                .is_err(),
+            "still decoding"
+        );
+        assert!(previews.permits.available_permits() < all || previews.is_cached(&key, &path));
+        for _ in 0..600 {
+            if previews.is_cached(&key, &path) {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        assert!(previews.is_cached(&key, &path));
     }
 
     #[test]

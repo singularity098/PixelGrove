@@ -14,8 +14,9 @@ use super::media::{FileRef, Versioned, file_response, preview_response, visible}
 use super::organize::{BatchResult, Failure, Selection};
 use super::{ApiError, ApiResult, CurrentUser};
 use crate::auth::{Role, User};
+use crate::scanner;
 use crate::server::AppState;
-use crate::trash::{self, MoveError, RETENTION, TRASH_COLUMNS, TrashItem, Trashed};
+use crate::trash::{self, MoveError, RETENTION, TrashItem, Trashed};
 
 fn move_error(err: MoveError) -> ApiError {
     match err {
@@ -111,6 +112,7 @@ async fn remove(
     let roots = state.indexer.roots();
     let mut results = Vec::with_capacity(ids.len());
     let mut gone = Vec::new();
+    let mut gone_ids = Vec::new();
     for id in ids {
         let m = match visible(state, user.clone(), id).await {
             Ok(m) => m,
@@ -137,6 +139,7 @@ async fn remove(
                     trash::move_to_trash(
                         conn,
                         &Trashed {
+                            media_id: m.id,
                             root_id,
                             root: &root,
                             original: &path,
@@ -162,12 +165,20 @@ async fn remove(
         match result {
             Ok(()) => {
                 gone.push(original);
+                gone_ids.push(id);
                 results.push(Ok(()));
             }
             Err(err) => results.push(Err(move_error(err))),
         }
     }
     // Drop them from the index now rather than waiting for the watcher.
+    if !gone_ids.is_empty() {
+        state
+            .db
+            .run(move |conn| scanner::forget(conn, &gone_ids))
+            .await?;
+        state.indexer.changed();
+    }
     state.indexer.rescan(gone).await;
     Ok(results)
 }
@@ -221,36 +232,35 @@ impl TrashEntry {
     }
 }
 
-fn can_see(user: &User, item: &TrashItem) -> bool {
-    let folder = Path::new(&item.original_path)
-        .parent()
-        .unwrap_or(Path::new("/"));
-    user.can_access(folder)
-}
-
-/// Every trashed item the user may see, most recently deleted first. (Trash holds few
-/// items, so filtering in Rust is fine.)
-async fn visible_items(state: &AppState, user: &User) -> ApiResult<Vec<TrashItem>> {
-    let items: Vec<TrashItem> = state
+/// The trashed items the user may see (or just the one with `id`), most recently deleted
+/// first: like in the library, not those outside their folders or hidden from them.
+/// (Trash holds few items, so filtering by folder in Rust is fine.)
+async fn visible_items(
+    state: &AppState,
+    user: &User,
+    id: Option<i64>,
+) -> ApiResult<Vec<TrashItem>> {
+    let user = user.clone();
+    let items = state
         .db
-        .run(|conn| {
-            Ok(conn
-                .prepare(&format!(
-                    "SELECT {TRASH_COLUMNS} FROM trash ORDER BY deleted_at DESC, id DESC"
-                ))?
-                .query_map([], trash::item_from_row)?
-                .collect::<rusqlite::Result<_>>()?)
+        .run(move |conn| {
+            let mut items = trash::list(conn, user.hidden.rule.as_deref(), id)?;
+            items.retain(|item| {
+                let folder = Path::new(&item.original_path)
+                    .parent()
+                    .unwrap_or(Path::new("/"));
+                user.can_access(folder) && !user.hidden.hides_folder(&folder.to_string_lossy())
+            });
+            Ok(items)
         })
         .await?;
-    Ok(items.into_iter().filter(|i| can_see(user, i)).collect())
+    Ok(items)
 }
 
 async fn visible_item(state: &AppState, user: &User, id: i64) -> ApiResult<TrashItem> {
-    state
-        .db
-        .run(move |conn| trash::get(conn, id))
+    visible_items(state, user, Some(id))
         .await?
-        .filter(|item| can_see(user, item))
+        .pop()
         .ok_or_else(|| ApiError::status(StatusCode::NOT_FOUND, "Not in the trash."))
 }
 
@@ -261,7 +271,7 @@ pub async fn list(
 ) -> ApiResult<Json<Paged<TrashEntry>>> {
     current.require(Role::Editor)?;
     let (offset, limit) = page.clamped();
-    let items = visible_items(&state, &current.user).await?;
+    let items = visible_items(&state, &current.user, None).await?;
     let total = items.len() as i64;
     let roots = state.indexer.roots();
     let items = items
@@ -319,9 +329,14 @@ pub async fn restore(
 ) -> ApiResult<StatusCode> {
     current.require(Role::Editor)?;
     let item = visible_item(&state, &current.user, id).await?;
+    let (_, root) = state
+        .indexer
+        .root_of(Path::new(&item.original_path))
+        .ok_or_else(|| ApiError::status(StatusCode::NOT_FOUND, "Not in the trash."))?;
+    let db = state.db.clone();
     let restored = state
-        .db
-        .run(move |conn| trash::restore(conn, &item))
+        .indexer
+        .between_scans(move |excludes| trash::restore(&mut *db.conn()?, &item, &root, excludes))
         .await?
         .map_err(move_error)?;
     state.indexer.rescan(vec![restored]).await;
@@ -346,7 +361,7 @@ pub async fn delete_forever(
 /// Deletes everything in the trash that this user can see.
 pub async fn empty(State(state): State<AppState>, current: CurrentUser) -> ApiResult<StatusCode> {
     current.require(Role::Editor)?;
-    let items = visible_items(&state, &current.user).await?;
+    let items = visible_items(&state, &current.user, None).await?;
     state
         .db
         .run(move |conn| {
@@ -367,6 +382,140 @@ mod tests {
 
     use crate::api::test_support::TestApp;
     use crate::testdata;
+
+    #[tokio::test]
+    async fn trash_respects_hidden_items_and_gives_marks_back() {
+        let app = TestApp::new();
+        for name in ["open/a.jpg", "open/b.jpg", "secret/c.jpg"] {
+            app.write_media(name, &testdata::jpeg_taken_at("2024:01:01 10:00:00"));
+        }
+        app.scan();
+        let admin = app.setup_admin().await;
+        let editor = app.user_session(&admin, "ed", "editor").await;
+        let [a, b, c] = ["a.jpg", "b.jpg", "c.jpg"].map(|n| app.media_id(n));
+        for uri in [
+            format!("/api/media/{a}/favorite"),
+            format!("/api/media/{b}/favorite"),
+        ] {
+            app.send("PUT", &uri, None, Some(&editor)).await;
+        }
+        let ids = serde_json::json!({"ids": [a, b, c]});
+        let show = |on: bool| {
+            app.send(
+                "PUT",
+                "/api/auth/show-hidden",
+                Some(serde_json::json!({"show": on})),
+                Some(&admin),
+            )
+        };
+        // A hidden photo and one in a hidden folder.
+        for uri in [
+            format!("/api/media/{a}/hidden"),
+            format!("/api/folders/{}/hidden", app.folder_id("secret")),
+        ] {
+            let hidden = app.send("PUT", &uri, None, Some(&admin)).await;
+            assert!(hidden.status.is_success(), "{uri}: {:?}", hidden.body);
+        }
+        assert!(show(true).await.status.is_success());
+        let trashed = app
+            .send("POST", "/api/media/trash", Some(ids), Some(&admin))
+            .await;
+        assert_eq!(trashed.body["done"], 3, "{:?}", trashed.body);
+
+        // The admin (showing hidden items) sees all three, the editor only the open one.
+        let list = app.send("GET", "/api/trash", None, Some(&admin)).await;
+        assert_eq!(list.body["total"], 3);
+        let id_of = |name: &str| {
+            let items = list.body["items"].as_array().unwrap();
+            let item = items.iter().find(|i| i["name"] == name).unwrap();
+            item["id"].as_i64().unwrap()
+        };
+        let theirs = app.send("GET", "/api/trash", None, Some(&editor)).await;
+        assert_eq!(theirs.body["total"], 1, "{:?}", theirs.body);
+        assert_eq!(theirs.body["items"][0]["name"], "b.jpg");
+        for name in ["a.jpg", "c.jpg"] {
+            let id = id_of(name);
+            let file = app
+                .get_raw(&format!("/api/trash/{id}/file"), &editor, None)
+                .await;
+            assert_eq!(file.status(), StatusCode::NOT_FOUND, "{name}");
+            for (method, uri) in [
+                ("POST", format!("/api/trash/{id}/restore")),
+                ("DELETE", format!("/api/trash/{id}")),
+            ] {
+                let refused = app.send(method, &uri, None, Some(&editor)).await;
+                assert_eq!(refused.status, StatusCode::NOT_FOUND, "{method} {name}");
+            }
+        }
+        assert!(show(false).await.status.is_success());
+        let list = app.send("GET", "/api/trash", None, Some(&admin)).await;
+        assert_eq!(list.body["total"], 1, "hidden items are off");
+        assert!(show(true).await.status.is_success());
+
+        // Emptying the trash is only about what one sees.
+        app.send("DELETE", "/api/trash", None, Some(&editor)).await;
+        for id in [id_of("a.jpg"), id_of("c.jpg")] {
+            let restored = app
+                .send(
+                    "POST",
+                    &format!("/api/trash/{id}/restore"),
+                    None,
+                    Some(&admin),
+                )
+                .await;
+            assert_eq!(
+                restored.status,
+                StatusCode::NO_CONTENT,
+                "{:?}",
+                restored.body
+            );
+        }
+
+        // Back with their marks: hidden from the editor, whose favorite is remembered.
+        let timeline = app.send("GET", "/api/timeline", None, Some(&editor)).await;
+        assert_eq!(timeline.body["items"].as_array().unwrap().len(), 0);
+        let a = app.media_id("a.jpg");
+        let detail = app
+            .send("GET", &format!("/api/media/{a}"), None, Some(&admin))
+            .await;
+        assert_eq!(detail.body["hidden"], "photo");
+        assert!(detail.body["size"].as_i64().unwrap() > 0, "scanned again");
+        app.send(
+            "DELETE",
+            &format!("/api/media/{a}/hidden"),
+            None,
+            Some(&admin),
+        )
+        .await;
+        let favorites = app.send("GET", "/api/favorites", None, Some(&editor)).await;
+        assert_eq!(favorites.body["total"], 1);
+    }
+
+    #[tokio::test]
+    async fn the_last_photo_can_go_too() {
+        for how in ["trash", "delete"] {
+            let app = TestApp::new();
+            app.write_media("a.jpg", &testdata::jpeg_taken_at("2024:01:01 10:00:00"));
+            app.scan();
+            let admin = app.setup_admin().await;
+            let ids = serde_json::json!({"ids": [app.media_id("a.jpg")]});
+            let gone = app
+                .send(
+                    "POST",
+                    &format!("/api/media/{how}"),
+                    Some(ids),
+                    Some(&admin),
+                )
+                .await;
+            assert_eq!(gone.body["done"], 1);
+            let timeline = app.send("GET", "/api/timeline", None, Some(&admin)).await;
+            assert_eq!(
+                timeline.body["items"].as_array().unwrap().len(),
+                0,
+                "an empty media folder isn't always an unmounted one"
+            );
+        }
+    }
 
     #[tokio::test]
     async fn trash_restore_and_delete() {

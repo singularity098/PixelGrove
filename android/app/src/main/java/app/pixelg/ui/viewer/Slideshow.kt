@@ -113,35 +113,42 @@ fun SlideshowScreen() {
             return pick
         }
         var i = (history.lastOrNull()?.let { id -> items.indexOfFirst { it.id == id } } ?: (startIndex - 1)) + 1
+        var wrapped = false
         while (true) {
             if (i >= items.size) {
                 if (list.more && list.loadMore()) continue
+                // Once around without finding any: only videos, say, with those off.
+                if (wrapped || items.isEmpty()) return null
+                wrapped = true
                 i = 0
             }
-            val item = items.getOrNull(i) ?: return null
-            if (eligible(item)) return item
+            if (eligible(items[i])) return items[i]
             i++
-            if (i > items.size * 2) return null
         }
     }
 
     var current by remember { mutableStateOf<MediaItem?>(null) }
     var videoEnded by remember { mutableStateOf(false) }
+    var empty by remember { mutableStateOf(false) }
 
     suspend fun advance(forward: Boolean) {
         if (!forward) {
             if (position > 0) {
                 position--
+                videoEnded = false
                 current = list.items.firstOrNull { it.id == history[position] }
             }
             return
         }
         if (position < history.size - 1) {
             position++
+            videoEnded = false
             current = list.items.firstOrNull { it.id == history[position] }
             return
         }
-        val next = nextItem() ?: return
+        val next = nextItem()
+        empty = next == null && current == null
+        if (next == null) return
         // Decode it before showing it, so the fade never shows a blank.
         if (!next.isVideo) Thumbnails.load(next.id, next.kind, Thumbnails.LARGE, false, next.v)
         history.add(next.id)
@@ -150,7 +157,7 @@ fun SlideshowScreen() {
         videoEnded = false
     }
 
-    LaunchedEffect(list.loaded, Prefs.slideShuffle, list) {
+    LaunchedEffect(list.loaded, Prefs.slideShuffle, Prefs.slideVideos, list) {
         if (list.loaded && current == null) {
             if (!Prefs.slideShuffle) startIndex = startIndex.coerceIn(0, (list.items.size - 1).coerceAtLeast(0))
             advance(true)
@@ -199,7 +206,13 @@ fun SlideshowScreen() {
                 }
             }
         }
-        AnimatedVisibility(controls, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.fillMaxSize()) {
+        if (empty) {
+            Text(
+                if (Prefs.slideVideos) "Nothing to show." else "Nothing to show (videos are switched off).",
+                Modifier.align(Alignment.Center), color = Color.White,
+            )
+        }
+        AnimatedVisibility(controls || empty, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.fillMaxSize()) {
             Box(Modifier.fillMaxSize()) {
                 Row(
                     Modifier.fillMaxWidth().background(Color(0x88000000)).statusBarsPadding().padding(4.dp),

@@ -463,4 +463,33 @@ mod tests {
             .await;
         assert_eq!(open.status, StatusCode::NOT_FOUND);
     }
+
+    #[tokio::test]
+    async fn hidden_items_cant_be_shared_by_guessing_ids() {
+        let app = TestApp::new();
+        for name in ["open/a.jpg", "open/b.jpg", "secret/c.jpg"] {
+            app.write_media(name, &testdata::jpeg_taken_at("2024:01:01 10:00:00"));
+        }
+        app.scan();
+        let admin = app.setup_admin().await;
+        let editor = app.user_session(&admin, "ed", "editor").await;
+        let [a, b, c] = ["a.jpg", "b.jpg", "c.jpg"].map(|n| app.media_id(n));
+        for uri in [
+            format!("/api/media/{a}/hidden"),
+            format!("/api/folders/{}/hidden", app.folder_id("secret")),
+        ] {
+            app.send("PUT", &uri, None, Some(&admin)).await;
+        }
+        for (body, status) in [
+            (json!({"media_id": a}), StatusCode::NOT_FOUND),
+            (json!({"media_ids": [b, a]}), StatusCode::NOT_FOUND),
+            (json!({"media_id": c}), StatusCode::NOT_FOUND),
+            (json!({"media_id": b}), StatusCode::CREATED),
+        ] {
+            let share = app
+                .send("POST", "/api/shares", Some(body.clone()), Some(&editor))
+                .await;
+            assert_eq!(share.status, status, "{body}");
+        }
+    }
 }

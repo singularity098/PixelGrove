@@ -91,13 +91,17 @@ original; GIFs and JPEG XL are shown from it from the start. Browse API calls ta
   (which would have roughly doubled the database).
 
 ### Changing files
-- **Trash:** deleting moves the file to `<watch root>/.pixelgrove-trash/<relative path>`;
-  it is purged automatically after 30 days. **Delete** removes the file outright, skipping
-  the trash. Both are greyed out for read-only mounts (`writable` on folder and media
-  details, from one `access(2)` call).
+- **Trash:** deleting moves the file to `.pixelgrove-trash/<relative path>` at the top of its
+  volume, or in the nearest folder below that can be written (with the example Compose
+  file `/media` itself belongs to root, and `/media/photos` is a volume of its own). It is
+  purged automatically after 30 days (in PixelG too). Favorites and hidden marks are kept
+  in `trash_marks` and come back on restore. Trash lists respect hidden items. **Delete**
+  removes the file outright, skipping the trash. Both are greyed out for read-only mounts
+  (`writable` on folder and media details, from one `access(2)` call).
 - **Copy / move** to another folder of the library (editors and admins): keeps the mtime,
-  picks a free name, and a move carries favorites, hidden marks and share links over to the
-  new entry. The picker's "New folder" queues new folders (nestable) that the request
+  picks a free name. A move takes the item's row (and id) along with the file, both between
+  two scans, so favorites, hidden marks and share links stay attached, "picked items" links
+  included. The picker's "New folder" queues new folders (nestable) that the request
   names in `new_folder` (`a/b/c`, each part a plain name); they're created only when the
   copy/move runs. Copy is greyed out when no media folder is writable, move when the item's
   folder isn't. No other edits (no rotate/rename/upload).
@@ -140,6 +144,8 @@ original; GIFs and JPEG XL are shown from it from the start. Browse API calls ta
   configuration can't be removed there. Folders that overlap an existing one are refused.
 - Live filesystem watching (`notify`) **plus** a periodic full rescan (default every 6 h; important for NFS/SMB where watching is unreliable). Full scans visit roots smallest first (by indexed file count), so new photos in a small root such as DCIM appear before large archives are walked.
 - Incremental: files are only re-read when path, size or mtime change.
+- What can't be seen isn't gone: an empty mount point, and a folder that can't be read, keep
+  their index (`folders.mounted` remembers what used to be a mount).
 - Folders containing a `.nomedia` or `.ignore` file are skipped with everything below them.
 - Hidden folders skipped; configurable exclude patterns (defaults include `@eaDir`, `.thumbnails`,
   `.pixelgrove-trash`); symlinks not followed.

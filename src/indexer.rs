@@ -65,8 +65,9 @@ struct Inner {
     roots: RwLock<Vec<(i64, PathBuf)>>,
     watcher: Mutex<Option<Watcher>>,
     status: Mutex<IndexStatus>,
-    /// Serialises scans so watcher-triggered and periodic scans never overlap.
-    scan_lock: tokio::sync::Mutex<()>,
+    /// Serialises scans so watcher-triggered and periodic scans never overlap, and keeps
+    /// them out while the app moves files ([`Indexer::between_scans`]).
+    scan_lock: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl Indexer {
@@ -85,7 +86,7 @@ impl Indexer {
                 roots: RwLock::new(roots),
                 watcher: Mutex::new(None),
                 status: Mutex::new(IndexStatus::default()),
-                scan_lock: tokio::sync::Mutex::new(()),
+                scan_lock: Arc::default(),
             }),
         })
     }
@@ -215,6 +216,35 @@ impl Indexer {
             }
         })
         .await;
+    }
+
+    /// Runs `change`, which moves a file and its entry in the index, with no scan going on.
+    /// A scan in between would find the file gone from its old place and drop its entry,
+    /// with its favorites, hidden marks and share links.
+    pub async fn between_scans<T: Send + 'static>(
+        &self,
+        change: impl FnOnce(&Excludes) -> Result<T> + Send + 'static,
+    ) -> Result<T> {
+        let guard = self.inner.scan_lock.clone().lock_owned().await;
+        let inner = self.inner.clone();
+        tokio::task::spawn_blocking(move || {
+            let _guard = guard;
+            change(&inner.excludes)
+        })
+        .await?
+    }
+
+    /// Notes that the app itself changed the index, so whoever watches
+    /// [`IndexStatus::generation`] reloads.
+    pub fn changed(&self) {
+        self.inner.status.lock().unwrap().generation += 1;
+    }
+
+    /// The media root that `path` is in.
+    pub fn root_of(&self, path: &Path) -> Option<(i64, PathBuf)> {
+        self.roots()
+            .into_iter()
+            .find(|(_, root)| path.starts_with(root))
     }
 
     /// Every media root as `(id, path)`.
@@ -394,7 +424,10 @@ pub fn load_extra_roots(db: &Db) -> Result<Vec<PathBuf>> {
         Some(json) => serde_json::from_str(&json).context("reading added media folders")?,
         None => Vec::new(),
     };
-    Ok(list.into_iter().map(PathBuf::from).collect())
+    Ok(list
+        .iter()
+        .map(|p| scanner::clean_path(Path::new(p)))
+        .collect())
 }
 
 /// Orders roots by how many files they held at the last scan, fewest first. New photos
@@ -427,13 +460,7 @@ fn all_roots(configured: &[PathBuf], extra: &[PathBuf]) -> Vec<PathBuf> {
 
 /// An absolute path without `..` or a trailing slash.
 fn normalise_root(path: &str) -> Result<PathBuf, RootError> {
-    let trimmed = path.trim();
-    let trimmed = if trimmed.len() > 1 {
-        trimmed.trim_end_matches('/')
-    } else {
-        trimmed
-    };
-    let path = Path::new(trimmed);
+    let path = Path::new(path.trim());
     if !path.is_absolute()
         || path.components().any(|c| {
             matches!(
@@ -451,7 +478,7 @@ fn normalise_root(path: &str) -> Result<PathBuf, RootError> {
             "The whole filesystem can't be added; pick a folder.".into(),
         ));
     }
-    Ok(path.to_path_buf())
+    Ok(scanner::clean_path(path))
 }
 
 fn unix_now() -> i64 {

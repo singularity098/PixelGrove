@@ -236,15 +236,17 @@ pub(super) async fn preview_response(
     };
     if file.kind == "video" {
         // One frame, by ffmpeg; without it (or if it fails) browsers grab one themselves.
+        // They tell the two apart by the status, to know whether to ask for the others.
+        let no_preview = |code| ApiError::status(code, "No preview for this video.");
         let frame = state
             .previews
             .video(key, file.path, file.duration_ms)
             .await
-            .unwrap_or_else(|err| {
+            .map_err(|err| {
                 tracing::debug!(path = %file.path.display(), "video thumbnail failed: {err:#}");
-                None
-            })
-            .ok_or_else(|| ApiError::status(StatusCode::NOT_FOUND, "No preview for this video."))?;
+                no_preview(StatusCode::UNPROCESSABLE_ENTITY)
+            })?
+            .ok_or_else(|| no_preview(StatusCode::NOT_FOUND))?;
         let mut response = (
             [(header::CONTENT_TYPE, HeaderValue::from_static("image/jpeg"))],
             Body::from(frame),
@@ -489,6 +491,18 @@ mod tests {
             .await;
         assert_eq!(original.status(), StatusCode::OK);
         assert_eq!(original.headers()["content-length"], clip.len().to_string());
+
+        // As a browser downloads it: not compressed on the way, so there's a length (for
+        // the progress bar) and it can be resumed.
+        let request = axum::http::Request::get(format!("/api/media/{id}/file?download=true"))
+            .header("cookie", &admin)
+            .header("accept-encoding", "gzip, deflate, br")
+            .body(axum::body::Body::empty())
+            .unwrap();
+        let download = app.request(request).await;
+        assert!(!download.headers().contains_key("content-encoding"));
+        assert_eq!(download.headers()["content-length"], clip.len().to_string());
+        assert_eq!(download.headers()["accept-ranges"], "bytes");
     }
 
     #[tokio::test]

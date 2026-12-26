@@ -92,6 +92,7 @@
   function onkeydown(event: KeyboardEvent) {
     // Not while the viewer (which locks the page) or a dialog has the keyboard.
     if (moving || sharing || !selection.active || document.body.style.overflow === 'hidden' || event.target instanceof HTMLInputElement) return;
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
     if (event.key === 'Escape') {
       selection.clear();
       event.preventDefault();

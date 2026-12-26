@@ -109,7 +109,7 @@ impl Config {
             self.bind = bind;
         }
         if let Some(roots) = file.media_roots {
-            self.media_roots = roots;
+            self.media_roots = clean_roots(roots);
         }
         if file.public_url.is_some() {
             self.public_url = file.public_url;
@@ -138,7 +138,7 @@ impl Config {
                 .with_context(|| format!("invalid PIXELGROVE_BIND: {bind}"))?;
         }
         if let Some(roots) = env("PIXELGROVE_MEDIA_ROOTS") {
-            self.media_roots = std::env::split_paths(&roots).collect();
+            self.media_roots = clean_roots(std::env::split_paths(&roots).collect());
         }
         if let Some(url) = env("PIXELGROVE_PUBLIC_URL") {
             self.public_url = Some(url).filter(|u| !u.is_empty());
@@ -218,6 +218,15 @@ impl FileConfig {
     }
 }
 
+/// `/photos/` and `/photos` are the same folder; the index relies on one spelling.
+fn clean_roots(roots: Vec<PathBuf>) -> Vec<PathBuf> {
+    roots
+        .iter()
+        .map(|root| crate::scanner::clean_path(root))
+        .filter(|root| !root.as_os_str().is_empty())
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -287,6 +296,14 @@ mod tests {
             config.media_roots,
             vec![PathBuf::from("/media/a"), PathBuf::from("/data/b")]
         );
+        let slashed = Config::load_from(env_from(&[
+            ("PIXELGROVE_CONFIG_DIR", dir_str),
+            ("PIXELGROVE_MEDIA_ROOTS", "/media/a/:/data//b:"),
+        ]))
+        .unwrap();
+        // As strings: paths compare equal with or without a trailing slash.
+        let roots: Vec<_> = slashed.media_roots.iter().map(|r| r.to_str()).collect();
+        assert_eq!(roots, [Some("/media/a"), Some("/data/b")]);
         assert_eq!(config.exclude, ["*.tmp", "Thumbs"]);
         assert_eq!(config.initial_admin, None);
     }

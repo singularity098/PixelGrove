@@ -143,12 +143,45 @@ export const largeUrl = libraryUrls.large;
 export const fileUrl = (m: Versioned) => libraryUrls.file({ ...m, kind: 'video' })!;
 export const downloadUrl = (m: Versioned) => libraryUrls.download(m)!;
 
+/**
+ * Fetches a list page by page. New photos turn up at the front and push the rest along, so
+ * the next page can start with items that are already here (which would break the list: its
+ * tiles are keyed by id); those are left out.
+ */
+export class Pager {
+  /** Where the next page starts, on the server. */
+  private offset = 0;
+  private readonly seen = new Set<number>();
+
+  /** The next items that aren't in the list yet, and whether they're the last. */
+  async next<T>(load: (offset: number) => Promise<Paged<T>>): Promise<{ fresh: T[]; total: number; done: boolean }> {
+    for (;;) {
+      const { items, total } = await load(this.offset);
+      this.offset += items.length;
+      const fresh = items.filter((item) => {
+        const { id } = item as { id: number };
+        return !this.seen.has(id) && this.seen.add(id);
+      });
+      const done = !items.length || this.offset >= total;
+      if (fresh.length || done) return { fresh, total, done };
+    }
+  }
+
+  /** An item was removed, from the list and on the server. */
+  drop(id: number): void {
+    if (this.seen.delete(id)) this.offset--;
+  }
+}
+
 /** A growing list loaded page by page. */
 export class PagedList<T> {
   items: T[] = $state([]);
   total: number | null = $state(null);
   loading = $state(false);
   error = $state('');
+  done = $state(false);
+  /** Replaced when the list starts over, so a page still on its way is ignored. */
+  private pager = new Pager();
 
   constructor(
     private readonly path: string,
@@ -159,18 +192,18 @@ export class PagedList<T> {
     const index = this.items.findIndex((item) => (item as { id: number }).id === id);
     if (index < 0) return;
     this.items.splice(index, 1);
+    this.pager.drop(id);
     if (this.total !== null) this.total--;
-  }
-
-  get done(): boolean {
-    return this.total !== null && this.items.length >= this.total;
   }
 
   /** Starts over from the first page (after a rescan, say). */
   reset(): Promise<boolean> {
+    this.pager = new Pager();
     this.items = [];
     this.total = null;
     this.error = '';
+    this.done = false;
+    this.loading = false;
     return this.more();
   }
 
@@ -178,17 +211,22 @@ export class PagedList<T> {
   async more(): Promise<boolean> {
     if (this.loading || this.done || this.error) return false;
     this.loading = true;
+    const { pager } = this;
     try {
       const sep = this.path.includes('?') ? '&' : '?';
-      const page = await get<Paged<T>>(`${this.path}${sep}offset=${this.items.length}&limit=${this.pageSize}`);
-      this.items.push(...page.items);
-      this.total = page.total;
-      return page.items.length > 0;
+      const { fresh, total, done } = await pager.next((offset) =>
+        get<Paged<T>>(`${this.path}${sep}offset=${offset}&limit=${this.pageSize}`),
+      );
+      if (pager !== this.pager) return false;
+      this.items.push(...fresh);
+      this.done = done;
+      this.total = done ? this.items.length : total;
+      return fresh.length > 0;
     } catch (e) {
-      this.error = (e as Error).message;
+      if (pager === this.pager) this.error = (e as Error).message;
       return false;
     } finally {
-      this.loading = false;
+      if (pager === this.pager) this.loading = false;
     }
   }
 }

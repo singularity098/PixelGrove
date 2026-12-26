@@ -6,10 +6,26 @@
  */
 
 /**
- * The server makes video thumbnails when it has ffmpeg; frames are only grabbed in
- * the browser when it doesn't (learned from the first video thumbnail that fails).
+ * The server makes video thumbnails when it has ffmpeg; frames are only grabbed in the
+ * browser when it doesn't, or for the odd video ffmpeg can't read. `available` goes off
+ * once a failed thumbnail turned out to be for lack of ffmpeg (a 404).
  */
 export const serverFrames = { available: true };
+let asked: Promise<void> | null = null;
+
+/** Finds out why the thumbnail at `url` failed: no ffmpeg, or just that one video? */
+export function askAboutFrames(url: string): Promise<void> {
+  asked ??= fetch(url)
+    .then((response) => {
+      if (response.status === 404) serverFrames.available = false;
+      // Offline, say: ask again next time.
+      else if (response.status !== 422) asked = null;
+    })
+    .catch(() => {
+      asked = null;
+    });
+  return asked;
+}
 
 /** Matroska videos come repackaged as a stream the browser can't seek: see StreamPlayer. */
 export function streamed(name: string): boolean {

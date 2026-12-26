@@ -103,6 +103,7 @@ impl Library {
         let state = runtime.block_on(async {
             let indexer = Indexer::new(db.clone(), &config)?;
             indexer.start();
+            crate::spawn_cleanup(db.clone());
             if first_run {
                 let first = indexer.clone();
                 tokio::spawn(async move { first.full_scan().await });
@@ -410,5 +411,71 @@ mod tests {
             again.thumbnail(heic, "thumb", false).unwrap(),
             Some(Thumbnail::Jpeg(_))
         ));
+    }
+
+    #[test]
+    fn old_trash_is_emptied() {
+        let data = tempfile::tempdir().unwrap();
+        let media = tempfile::tempdir().unwrap();
+        for name in ["old.jpg", "new.jpg"] {
+            std::fs::write(
+                media.path().join(name),
+                testdata::jpeg_taken_at("2024:05:01 10:00:00"),
+            )
+            .unwrap();
+        }
+        let start = || {
+            Library::start(Options {
+                data_dir: data.path().join("db"),
+                thumbnail_dir: data.path().join("thumbs"),
+                thumbnail_cache_mb: 16,
+                preview_cache_mb: 16,
+                default_roots: vec![media.path().to_path_buf()],
+            })
+            .unwrap()
+        };
+        let total = |library: &Library, uri: &str, key: &str| -> i64 {
+            let (_, body) = library.request("GET", uri, None).unwrap();
+            let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+            body[key].as_i64().unwrap()
+        };
+        let wait = |library: &Library, uri: &str, key: &str, wanted: i64| {
+            for _ in 0..200 {
+                if total(library, uri, key) == wanted {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            panic!("{uri}: {key} isn't {wanted}");
+        };
+        let library = start();
+        wait(&library, "/api/library/status", "images", 2);
+        let conn = library.state.db.conn().unwrap();
+        let ids: Vec<i64> = conn
+            .prepare("SELECT id FROM media")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        for id in ids {
+            let (code, _) = library
+                .request("POST", &format!("/api/media/{id}/trash"), None)
+                .unwrap();
+            assert_eq!(code, 204);
+        }
+        conn.execute(
+            "UPDATE trash SET deleted_at = deleted_at - 31 * 86400 WHERE name = 'old.jpg'",
+            [],
+        )
+        .unwrap();
+        drop(conn);
+        drop(library);
+
+        // The next time PixelG runs.
+        wait(&start(), "/api/trash", "total", 1);
+        let trash = media.path().join(crate::trash::TRASH_DIR);
+        assert!(!trash.join("old.jpg").exists());
+        assert!(trash.join("new.jpg").exists());
     }
 }

@@ -46,9 +46,67 @@ import app.pixelg.ui.components.ColumnsButton
 import app.pixelg.ui.components.EmptyState
 import app.pixelg.ui.components.FastScroller
 import app.pixelg.ui.components.FolderCard
+import app.pixelg.ui.components.rememberKept
 import app.pixelg.ui.formatCount
 import app.pixelg.ui.formatMonth
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+
+/** The folders shown, loaded page by page; kept while one of them is open. */
+private class AlbumList {
+    val albums = mutableStateListOf<Album>()
+    var total by mutableStateOf(-1L)
+        private set
+    private val mutex = Mutex()
+
+    /** What it was loaded for: the order, and the library's version. */
+    private var loadedFor: Pair<String, Long>? = null
+
+    /** Loads the list again, as much of it as there was, if it's out of date. */
+    suspend fun catchUp(sort: String) = mutex.withLock {
+        if (loadedFor != sort to Engine.version) reload(sort)
+    }
+
+    suspend fun refresh(sort: String) = mutex.withLock { reload(sort) }
+
+    private suspend fun reload(sort: String) {
+        val version = Engine.version
+        runCatching {
+            val wanted = albums.size.coerceAtLeast(PAGE)
+            val fresh = ArrayList<Album>()
+            do {
+                val before = fresh.size
+                val page = Library.albums(sort, before, (wanted - before).coerceAtMost(500))
+                fresh.addNew(page.items)
+                total = page.total
+            } while (fresh.size in before + 1..<wanted && fresh.size < page.total)
+            albums.clear()
+            albums.addAll(fresh)
+            loadedFor = sort to version
+        }
+    }
+
+    suspend fun loadMore(sort: String) = mutex.withLock {
+        if (total <= albums.size) return@withLock
+        runCatching {
+            val page = Library.albums(sort, albums.size, PAGE)
+            albums.addNew(page.items)
+            total = page.total
+        }
+    }
+
+    /** Leaves out folders that are here already: a scan can move them down the order
+     *  between two pages, and the grid can't show the same one twice. */
+    private fun MutableList<Album>.addNew(page: List<Album>) {
+        val seen = mapTo(HashSet()) { it.id }
+        addAll(page.filter { seen.add(it.id) })
+    }
+
+    private companion object {
+        const val PAGE = 200
+    }
+}
 
 private val sorts = listOf("newest" to "Newest first", "oldest" to "Oldest first", "name" to "Name", "count" to "Most items")
 
@@ -60,9 +118,9 @@ private val sorts = listOf("newest" to "Newest first", "oldest" to "Oldest first
 @Composable
 fun PhotosScreen() {
     val nav = LocalNav.current
-    val albums = remember { mutableStateListOf<Album>() }
-    var total by remember { mutableStateOf(-1L) }
-    var loading by remember { mutableStateOf(false) }
+    val list = rememberKept("albums") { AlbumList() }
+    val albums = list.albums
+    val total = list.total
     var sortOpen by remember { mutableStateOf(false) }
     val sort = Prefs.albumSort
     val state = rememberLazyGridState()
@@ -70,28 +128,14 @@ fun PhotosScreen() {
     var refreshing by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
-    suspend fun load(reset: Boolean) {
-        if (loading) return
-        loading = true
-        runCatching {
-            val offset = if (reset) 0 else albums.size
-            val limit = if (reset) albums.size.coerceIn(200, 500) else 200
-            val page = Library.albums(sort, offset, limit)
-            if (reset) albums.clear()
-            albums.addAll(page.items)
-            total = page.total
-        }
-        loading = false
-    }
-
     LaunchedEffect(sort, Engine.version) {
-        load(reset = true)
+        list.catchUp(sort)
         scanning = runCatching { Library.status().scanning }.getOrDefault(false)
     }
-    LaunchedEffect(state) {
-        snapshotFlow { (state.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) >= albums.size - 20 }
+    LaunchedEffect(state, sort) {
+        snapshotFlow { ((state.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) >= albums.size - 20) to albums.size }
             .distinctUntilChanged()
-            .collect { if (it && total > albums.size) load(reset = false) }
+            .collect { (nearEnd, _) -> if (nearEnd) list.loadMore(sort) }
     }
 
     Scaffold(topBar = {
@@ -123,7 +167,7 @@ fun PhotosScreen() {
                             delay(500)
                         } while (Library.status().scanning && System.currentTimeMillis() - started < 120_000)
                     }
-                    load(reset = true)
+                    list.refresh(sort)
                     Engine.changed()
                     refreshing = false
                 }

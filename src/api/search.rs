@@ -101,7 +101,7 @@ pub fn matching_folders(
     let (where_scope, mut params) = scope(user, "f.path");
     let mut conditions = vec![where_scope];
     for pattern in patterns {
-        conditions.push("lower(f.name) LIKE ? ESCAPE '\\'".into());
+        conditions.push("unicode_lower(f.name) LIKE ? ESCAPE '\\'".into());
         params.push(pattern.clone());
     }
     params.push(limit.to_string());
@@ -325,6 +325,30 @@ mod tests {
             response.body[0]["path"].as_str().unwrap().contains('/'),
             response.body[0]["name"] == "Empty Japan Notes"
         );
+    }
+
+    #[tokio::test]
+    async fn folders_are_found_whatever_the_case_of_their_letters() {
+        let app = TestApp::new();
+        for folder in ["Österreich", "ÉTÉ 2024", "Москва"] {
+            app.write_media(
+                &format!("{folder}/x.jpg"),
+                &testdata::jpeg_taken_at("2024:01:01 10:00:00"),
+            );
+        }
+        app.scan();
+        let admin = app.setup_admin().await;
+        for (q, folder) in [
+            ("österreich", "Österreich"),
+            ("ÖSTERREICH", "Österreich"),
+            ("été", "ÉTÉ 2024"),
+            ("москва", "Москва"),
+        ] {
+            assert_eq!(names(&search(&app, &admin, q).await["folders"]), [folder]);
+            let uri = format!("/api/folders/filter?q={}", urlencode(q));
+            let filtered = app.send("GET", &uri, None, Some(&admin)).await;
+            assert_eq!(names(&filtered.body), [folder]);
+        }
     }
 
     #[test]

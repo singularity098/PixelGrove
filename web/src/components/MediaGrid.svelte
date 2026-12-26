@@ -9,12 +9,16 @@
     onopen,
     urls = libraryUrls,
     selection,
+    all,
   }: {
     items: MediaItem[];
     onopen: (index: number) => void;
     urls?: MediaUrls;
     /** Lets photos be picked (Select button, or a long press on touch screens). */
     selection?: Selection;
+    /** The whole list, when this grid shows only part of it (a day of the timeline), so a
+     *  range can start in another grid. */
+    all?: MediaItem[];
   } = $props();
 
   const LONG_PRESS_MS = 450;
@@ -30,7 +34,7 @@
     }
     const id = items[index].id;
     if (selection?.active) {
-      if (event.shiftKey) selection.extend(items, id);
+      if (event.shiftKey) selection.extend(all ?? items, id);
       else selection.toggle(id);
     } else if (selection && (event.ctrlKey || event.metaKey)) {
       event.preventDefault();
@@ -48,7 +52,7 @@
       pressStart = null;
       swallowClick = true;
       const id = items[index].id;
-      if (selection!.active) selection!.extend(items, id);
+      if (selection!.active) selection!.extend(all ?? items, id);
       else selection!.start(id);
       navigator.vibrate?.(20);
     }, LONG_PRESS_MS);

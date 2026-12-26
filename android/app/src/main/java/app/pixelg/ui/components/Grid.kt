@@ -258,8 +258,10 @@ fun MediaGrid(
         snapshotFlow {
             val info = state.layoutInfo
             val last = info.visibleItemsInfo.lastOrNull()?.index ?: 0
-            last >= info.totalItemsCount - columns * 6
-        }.distinctUntilChanged().collect { nearEnd ->
+            // With the item count: still near the end after a page was added (a list
+            // scrolled far down that's loading again) means another one is needed.
+            (last >= info.totalItemsCount - columns * 6) to items.size
+        }.distinctUntilChanged().collect { (nearEnd, _) ->
             if (nearEnd && paged.more && !paged.loading) paged.loadMore()
         }
     }

@@ -1,5 +1,5 @@
 import { get } from './api';
-import type { FolderHit, MediaItem, MediaSource } from './media.svelte';
+import { Pager, type FolderHit, type MediaItem, type MediaSource, type Paged } from './media.svelte';
 
 /** Search results for one query: matching folders plus a growing list of media. */
 export class SearchResults implements MediaSource {
@@ -8,6 +8,8 @@ export class SearchResults implements MediaSource {
   total: number | null = $state(null);
   loading = $state(false);
   error = $state('');
+  private readonly pager = new Pager();
+  private done = false;
 
   constructor(private readonly query: string) {}
 
@@ -15,20 +17,25 @@ export class SearchResults implements MediaSource {
     const index = this.items.findIndex((item) => item.id === id);
     if (index < 0) return;
     this.items.splice(index, 1);
+    this.pager.drop(id);
     if (this.total !== null) this.total--;
   }
 
   async more(): Promise<boolean> {
-    if (this.loading || this.error || (this.total !== null && this.items.length >= this.total)) return false;
+    if (this.loading || this.error || this.done) return false;
     this.loading = true;
     try {
-      const page = await get<{ folders: FolderHit[]; media: { items: MediaItem[]; total: number } }>(
-        `/search?q=${encodeURIComponent(this.query)}&offset=${this.items.length}&limit=120`,
-      );
-      if (this.items.length === 0) this.folders = page.folders;
-      this.items.push(...page.media.items);
-      this.total = page.media.total;
-      return page.media.items.length > 0;
+      const { fresh, total, done } = await this.pager.next(async (offset) => {
+        const page = await get<{ folders: FolderHit[]; media: Paged<MediaItem> }>(
+          `/search?q=${encodeURIComponent(this.query)}&offset=${offset}&limit=120`,
+        );
+        if (offset === 0) this.folders = page.folders;
+        return page.media;
+      });
+      this.items.push(...fresh);
+      this.done = done;
+      this.total = done ? this.items.length : total;
+      return fresh.length > 0;
     } catch (e) {
       this.error = (e as Error).message;
       return false;

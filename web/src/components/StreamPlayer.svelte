@@ -60,6 +60,8 @@
 
   function onkeydown(event: KeyboardEvent) {
     if (native || (event.target as Element).closest?.('input, button, textarea')) return;
+    // Ctrl+F, Alt+Left and so on are the browser's.
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
     if (event.key === ' ' || event.key === 'k') toggle();
     else return;
     event.preventDefault();

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { libraryUrls, type Cover, type MediaUrls } from '../lib/media.svelte';
-  import { cachedFrame, frameOf, serverFrames } from '../lib/video';
+  import { askAboutFrames, cachedFrame, frameOf, serverFrames } from '../lib/video';
 
   /** A cover or tile image; videos show a frame (made by the server, or grabbed here). */
   let {
@@ -27,7 +27,7 @@
   });
 
   function noServerFrame() {
-    serverFrames.available = false;
+    if (media && serverFrames.available) askAboutFrames(urls.thumb(media));
     grab = true;
   }
 

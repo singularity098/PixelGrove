@@ -7,6 +7,7 @@ use anyhow::{Context, Result};
 use r2d2::{Pool, PooledConnection};
 use r2d2_sqlite::SqliteConnectionManager;
 use rusqlite::Connection;
+use rusqlite::functions::FunctionFlags;
 
 pub const DB_FILE_NAME: &str = "pixelgrove.db";
 
@@ -216,6 +217,27 @@ CREATE TABLE share_items (
 ) WITHOUT ROWID;
 CREATE INDEX share_items_media ON share_items(media_id);
 "#,
+    r#"
+-- Whether a volume was mounted on this folder when it was last scanned: if the folder is
+-- empty later, the volume is missing and its index is kept.
+ALTER TABLE folders ADD COLUMN mounted INTEGER NOT NULL DEFAULT 0;
+
+-- Favorites and hidden marks of trashed items, put back when they're restored. A hidden
+-- mark also keeps the item out of the trash of those it's hidden from; without a user_id
+-- an admin hid it for everyone (as in `hidden`).
+CREATE TABLE trash_marks (
+    trash_id   INTEGER NOT NULL REFERENCES trash(id) ON DELETE CASCADE,
+    mark       TEXT NOT NULL CHECK (mark IN ('favorite', 'hidden')),
+    user_id    INTEGER REFERENCES users(id) ON DELETE CASCADE,
+    created_at INTEGER NOT NULL
+);
+CREATE INDEX trash_marks_trash ON trash_marks(trash_id);
+
+-- SQLite's own lower() only knows ASCII, so searches missed older entries with capitals
+-- like "Ö" in them.
+UPDATE media SET search_text = unicode_lower(search_text)
+    WHERE search_text != unicode_lower(search_text);
+"#,
 ];
 
 #[derive(Clone)]
@@ -260,6 +282,13 @@ impl Db {
 }
 
 fn configure(conn: &mut Connection) -> rusqlite::Result<()> {
+    // Before the migrations, which use it.
+    conn.create_scalar_function(
+        "unicode_lower",
+        1,
+        FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC,
+        |ctx| Ok(ctx.get::<Option<String>>(0)?.map(|s| s.to_lowercase())),
+    )?;
     conn.busy_timeout(Duration::from_secs(30))?;
     conn.execute_batch(
         "PRAGMA journal_mode = WAL;

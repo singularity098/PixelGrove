@@ -77,6 +77,9 @@ pub struct Hidden {
     /// A condition on `hidden.user_id` selecting the hidden-media rows that apply, or
     /// `None` when there are none (so queries can skip the check).
     pub media_rule: Option<String>,
+    /// The same condition whether or not there are any such rows (the trash keeps hidden
+    /// marks of its own); `None` when nothing is hidden from this user.
+    pub rule: Option<String>,
     /// With "show hidden" on: what is shown but marked as hidden.
     pub marked_folders: Vec<String>,
     pub marked_media: std::collections::HashSet<i64>,
@@ -136,6 +139,7 @@ impl Hidden {
         Ok(Self {
             folders,
             media_rule: any_media.then(|| rule.to_string()),
+            rule: Some(rule.to_string()),
             ..Self::default()
         })
     }

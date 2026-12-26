@@ -53,6 +53,7 @@ src/                 Rust server
   jxl.rs             JPEG XL: container boxes, header-only size, decoding (jxl-oxide;
                      PixelG only: the server leaves JPEG XL to the browser)
   video.rs           FFmpeg frame extraction, background preload, MKV → MP4 remux stream
+  mounts.rs          mount points (/proc/self/mountinfo), for storage, scans and trash
   location.rs        same-length byte patches that strip GPS from shared originals
   places.rs          offline reverse geocoding (data/cities.tsv)
   auth.rs, shares.rs, trash.rs, server.rs (security headers, routing), alloc.rs
@@ -186,6 +187,27 @@ cd web && npm ci && npm run check && npm run build   # check = svelte-check --fa
   as-is (previews are the original, GPS-stripped for shares); only PixelG decodes it
   (`jxl::decode_for_previews`, set by `embed`), one at a time, as full decodes are
   memory-hungry (~200–450 MB for 12 MP). Tests reach the decoder via `render_with`.
+- A move, trash or restore changes the disk and the index together, between two scans
+  (`Indexer::between_scans`, with `scanner::relocate` / `forget`). Moving the file first and
+  letting a rescan find it made a new row, and favorites, hidden marks and share links went
+  with the old one. The item keeps its id across a move.
+- A scan must not take "can't see it" for "gone": empty mount points and unreadable folders
+  go in `FsTree::unknown`, and their rows stay. Only root skips permission checks, so run
+  those tests as another user too (`setpriv --reuid 65534`).
+- Dropping a request's future doesn't stop its `spawn_blocking`: the limits' permits must
+  move into the blocking closure (`preview.rs`), or cancelled previews run outside them (40
+  big PNGs, cancelled: about 6 GB at the peak instead of 1 GB).
+- SQLite's `lower()` and `LIKE` only fold ASCII: use the `unicode_lower` function (`db.rs`)
+  for anything typed by people.
+- Paged lists change while they're being paged, and a keyed list with the same key twice
+  throws in Svelte and crashes in Compose. Load them through `Pager` (`lib/media.svelte.ts`)
+  or `PagedMedia`, which leave out what's there already.
+- A video's preview answers 404 only when there's no FFmpeg at all (the web UI then stops
+  asking for any), and 422 when FFmpeg fails on that one file.
+- Compose Navigation takes a page out of the composition while another covers it, and
+  `remember` with it; the scroll position is saved but the list behind it isn't. Lists use
+  `rememberKept` (`components/Kept.kt`), and `catchUp()` instead of a reload on return.
+- In a grid with day headers, item indexes count the headers: go by the visible items' keys.
 - Compose `produceState(initial, keys)` keeps its old value when the keys change: a
   reused tile showed the previous picture. Reset `value` at the top of the producer.
 - Compose effects run after a page's first frame is drawn: state a page must start with
@@ -216,7 +238,8 @@ cd web && npm ci && npm run check && npm run build   # check = svelte-check --fa
   dropped; `Db` turns it off (it leaked 3 threads per test app).
 - No KVM in the cloud sessions, so no Android emulator: verify PixelG with the JVM unit
   tests and Robolectric screenshots. Maven Central sometimes answers 429 to Gradle;
-  retry after a pause.
+  retry after a pause, or build a scratch copy with Google's mirror in its repositories
+  (`https://maven-central.storage-download.googleapis.com/maven2/`; not in the repo).
 - Android refuses to `System.loadLibrary` a library with static (initial-exec) TLS
   (`STATIC_TLS` in `llvm-readelf -d`), and PixelG then closes at every launch. mimalloc's
   C code is built that way, so it's left out on Android (Scudo instead). The JVM unit

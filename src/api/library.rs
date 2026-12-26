@@ -9,6 +9,7 @@ use serde::Serialize;
 
 use super::{ApiResult, CurrentUser};
 use crate::indexer::IndexStatus;
+use crate::mounts::mount_points;
 use crate::server::AppState;
 
 #[derive(Serialize)]
@@ -90,40 +91,6 @@ pub struct Volume {
     used: u64,
 }
 
-/// Mount points, from `/proc/self/mountinfo` (empty where that doesn't exist).
-fn mount_points() -> Vec<PathBuf> {
-    std::fs::read_to_string("/proc/self/mountinfo")
-        .map(|info| {
-            info.lines()
-                .filter_map(|line| line.split(' ').nth(4))
-                .map(|p| PathBuf::from(unescape_mount_path(p)))
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
-/// Mount paths escape spaces, tabs, newlines and backslashes as octal (`\040`).
-fn unescape_mount_path(path: &str) -> String {
-    let bytes = path.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'\\'
-            && i + 3 < bytes.len()
-            && let Some(code) = std::str::from_utf8(&bytes[i + 1..i + 4])
-                .ok()
-                .and_then(|octal| u8::from_str_radix(octal, 8).ok())
-        {
-            out.push(code);
-            i += 4;
-        } else {
-            out.push(bytes[i]);
-            i += 1;
-        }
-    }
-    String::from_utf8_lossy(&out).into_owned()
-}
-
 /// The paths whose filesystems hold a media folder's files: the volumes mounted at or
 /// below it. In Docker the default `/media` is a plain folder in the container with
 /// the libraries mounted under it, so its own filesystem (the container's disk) is
@@ -190,7 +157,7 @@ mod tests {
 
     use std::path::{Path, PathBuf};
 
-    use super::{unescape_mount_path, volume_paths};
+    use super::volume_paths;
     use crate::api::test_support::TestApp;
 
     fn paths(list: &[&str]) -> Vec<PathBuf> {
@@ -216,16 +183,6 @@ mod tests {
             volume_paths(Path::new("/home/me/Pictures"), &paths(&["/"])),
             paths(&["/home/me/Pictures"])
         );
-    }
-
-    #[test]
-    fn mount_paths_are_unescaped() {
-        assert_eq!(
-            unescape_mount_path(r"/media/My\040Photos"),
-            "/media/My Photos"
-        );
-        assert_eq!(unescape_mount_path("/media/plain"), "/media/plain");
-        assert_eq!(unescape_mount_path(r"/media/\é"), r"/media/\é");
     }
 
     #[tokio::test]

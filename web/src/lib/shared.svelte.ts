@@ -1,5 +1,5 @@
 import { get } from './api';
-import type { MediaItem, MediaSource, Subfolder } from './media.svelte';
+import { Pager, type MediaItem, type MediaSource, type Paged, type Subfolder } from './media.svelte';
 
 export interface ShareInfo {
   /** 'items': several picked photos and videos, listed like a folder. */
@@ -19,6 +19,8 @@ export class SharedFolder implements MediaSource {
   total: number | null = $state(null);
   loading = $state(false);
   error = $state('');
+  private readonly pager = new Pager();
+  private done = false;
 
   constructor(
     private readonly token: string,
@@ -28,19 +30,23 @@ export class SharedFolder implements MediaSource {
   ) {}
 
   async more(): Promise<boolean> {
-    if (this.loading || this.error || (this.total !== null && this.items.length >= this.total)) return false;
+    if (this.loading || this.error || this.done) return false;
     this.loading = true;
     try {
-      const page = await get<{ name: string; subfolders: Subfolder[]; media: { items: MediaItem[]; total: number } }>(
-        `/s/${this.token}/folder?path=${encodeURIComponent(this.path)}&offset=${this.items.length}&limit=200${this.recursive ? '&recursive=true' : ''}`,
-      );
-      if (this.items.length === 0) {
-        this.name = page.name;
-        this.subfolders = page.subfolders;
-      }
-      this.items.push(...page.media.items);
-      this.total = page.media.total;
-      return page.media.items.length > 0;
+      const { fresh, total, done } = await this.pager.next(async (offset) => {
+        const page = await get<{ name: string; subfolders: Subfolder[]; media: Paged<MediaItem> }>(
+          `/s/${this.token}/folder?path=${encodeURIComponent(this.path)}&offset=${offset}&limit=200${this.recursive ? '&recursive=true' : ''}`,
+        );
+        if (offset === 0) {
+          this.name = page.name;
+          this.subfolders = page.subfolders;
+        }
+        return page.media;
+      });
+      this.items.push(...fresh);
+      this.done = done;
+      this.total = done ? this.items.length : total;
+      return fresh.length > 0;
     } catch (e) {
       this.error = (e as Error).message;
       return false;

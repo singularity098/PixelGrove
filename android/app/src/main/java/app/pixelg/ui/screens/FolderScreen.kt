@@ -47,6 +47,7 @@ import app.pixelg.ui.components.FolderCard
 import app.pixelg.ui.components.MediaGrid
 import app.pixelg.ui.components.SelectionBar
 import app.pixelg.ui.components.SubfolderStrip
+import app.pixelg.ui.components.rememberKept
 import app.pixelg.ui.components.rememberSelection
 import app.pixelg.ui.components.PagedMedia
 import app.pixelg.ui.components.offsetPaging
@@ -65,16 +66,17 @@ fun FolderScreen(id: Long, tree: Boolean = false) {
     val nav = LocalNav.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var folder by remember { mutableStateOf<FolderDetail?>(null) }
+    // Both kept while the viewer is open: what's above the photos counts for the place, too.
+    var folder by rememberKept("folder", id) { mutableStateOf<FolderDetail?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var menu by remember { mutableStateOf(false) }
-    val paged = remember(id) { PagedMedia(fetch = offsetPaging { o, l -> Library.folderMedia(id, o, l) }) }
+    val paged = rememberKept("items", id) { PagedMedia(fetch = offsetPaging { o, l -> Library.folderMedia(id, o, l) }) }
     val selection = rememberSelection()
     var refreshing by remember { mutableStateOf(false) }
 
     LaunchedEffect(id, Engine.version) {
         runCatching { folder = Library.folder(id) }.onFailure { error = it.message }
-        if (paged.loaded) paged.reload()
+        paged.catchUp()
     }
 
     val mediaColumns = Prefs.mediaColumns

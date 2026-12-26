@@ -56,6 +56,7 @@ import app.pixelg.ui.components.MediaGrid
 import app.pixelg.ui.components.PageResult
 import app.pixelg.ui.components.PagedMedia
 import app.pixelg.ui.components.SelectionBar
+import app.pixelg.ui.components.rememberKept
 import app.pixelg.ui.components.rememberSelection
 import app.pixelg.ui.components.offsetPaging
 import app.pixelg.ui.formatCount
@@ -66,9 +67,9 @@ import kotlinx.coroutines.launch
 @Composable
 fun FavoritesScreen() {
     val nav = LocalNav.current
-    val paged = remember { PagedMedia(fetch = offsetPaging { o, l -> Library.favorites(o, l) }) }
+    val paged = rememberKept("items") { PagedMedia(fetch = offsetPaging { o, l -> Library.favorites(o, l) }) }
     val selection = rememberSelection()
-    LaunchedEffect(Engine.version) { if (paged.loaded) paged.reload() }
+    LaunchedEffect(Engine.version) { paged.catchUp() }
     Scaffold(topBar = {
         if (selection.active) {
             SelectionBar(selection, paged)
@@ -92,13 +93,13 @@ fun TrashScreen() {
     val nav = LocalNav.current
     val scope = rememberCoroutineScope()
     var confirmEmpty by remember { mutableStateOf(false) }
-    val paged = remember {
+    val paged = rememberKept("items") {
         PagedMedia { _, offset, limit ->
             val page = Library.trashList(offset, limit)
             PageResult(page.items.map { it.asItem() }, page.total.toInt(), offset + page.items.size < page.total)
         }
     }
-    LaunchedEffect(Engine.version) { if (paged.loaded) paged.reload() }
+    LaunchedEffect(Engine.version) { paged.catchUp() }
     Scaffold(topBar = {
         AppBar("Trash", subtitle = if (paged.total >= 0) formatCount(paged.total.toLong(), "item") else null, actions = {
             if (paged.count > 0) {
@@ -140,12 +141,16 @@ fun TrashScreen() {
 fun SearchScreen() {
     val nav = LocalNav.current
     var query by rememberSaveable { mutableStateOf("") }
-    var folders by remember { mutableStateOf<List<FolderHit>>(emptyList()) }
-    var paged by remember { mutableStateOf<PagedMedia?>(null) }
+    // Kept while the viewer (or a folder that was found) is open, with what they're for.
+    var folders by rememberKept("folders") { mutableStateOf<List<FolderHit>>(emptyList()) }
+    var paged by rememberKept("items") { mutableStateOf<PagedMedia?>(null) }
+    var searched by rememberKept("searched") { mutableStateOf<Pair<String, Long>?>(null) }
     val focus = remember { FocusRequester() }
 
     LaunchedEffect(query, Engine.version) {
         val q = query.trim()
+        if (searched == q to Engine.version) return@LaunchedEffect
+        searched = null
         if (q.isEmpty()) {
             folders = emptyList(); paged = null
             return@LaunchedEffect
@@ -156,8 +161,10 @@ fun SearchScreen() {
             if (offset == 0) folders = results.folders
             PageResult(results.media.items, results.media.total.toInt(), offset + results.media.items.size < results.media.total)
         }
+        val version = Engine.version
         list.loadMore()
         paged = list
+        searched = q to version
     }
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
 

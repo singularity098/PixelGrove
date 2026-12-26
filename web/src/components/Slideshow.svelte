@@ -254,6 +254,8 @@
 
   function onkeydown(event: KeyboardEvent) {
     if (event.target instanceof HTMLSelectElement || event.target instanceof HTMLInputElement) return;
+    // Ctrl+F, Alt+Left and so on are the browser's.
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
     wake();
     switch (event.key) {
       case 'Escape':

@@ -435,6 +435,8 @@
 
   function onkeydown(event: KeyboardEvent) {
     if (event.target instanceof HTMLInputElement || slideshow) return;
+    // Ctrl+F, Alt+Left and so on are the browser's.
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
     switch (event.key) {
       case 'Escape':
         if (sharing) return;

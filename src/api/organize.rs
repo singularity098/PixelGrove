@@ -1,6 +1,8 @@
 //! Copying and moving photos and videos to another folder of the library, one at a
 //! time or a selection at once.
 
+use std::collections::HashSet;
+use std::ffi::OsStr;
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -13,7 +15,10 @@ use serde::{Deserialize, Serialize};
 use super::media::visible;
 use super::{ApiError, ApiResult, CurrentUser};
 use crate::auth::{Role, User};
+use crate::db::Db;
+use crate::scanner::{self, Excludes};
 use crate::server::AppState;
+use crate::trash;
 
 /// The most items one batch request may name.
 pub const MAX_BATCH: usize = 10_000;
@@ -56,7 +61,7 @@ fn checked_ids(mut ids: Vec<i64>) -> ApiResult<Vec<i64>> {
             "Select at most {MAX_BATCH} items at a time."
         )));
     }
-    let mut seen = std::collections::HashSet::new();
+    let mut seen = HashSet::new();
     ids.retain(|id| seen.insert(*id));
     Ok(ids)
 }
@@ -256,8 +261,10 @@ fn io_error(err: io::Error) -> ApiError {
     }
 }
 
-/// Copies or moves each item into `dir`. One result per id, in order; the folders
-/// involved are rescanned once at the end, not once per file.
+/// Copies or moves each item into `dir`. One result per id, in order.
+///
+/// Runs as a task of its own, so that a browser that gives up waiting (a phone going to
+/// sleep during a long batch) doesn't leave it half done.
 async fn transfer(
     state: &AppState,
     user: &User,
@@ -265,11 +272,24 @@ async fn transfer(
     dir: PathBuf,
     mode: Mode,
 ) -> ApiResult<Vec<ApiResult<Placed>>> {
-    // (old id, source, target) for each file that made it.
-    let mut placed: Vec<(i64, PathBuf, PathBuf)> = Vec::new();
+    tokio::spawn(transfer_all(state.clone(), user.clone(), ids, dir, mode)).await?
+}
+
+async fn transfer_all(
+    state: AppState,
+    user: User,
+    ids: Vec<i64>,
+    dir: PathBuf,
+    mode: Mode,
+) -> ApiResult<Vec<ApiResult<Placed>>> {
+    let mut placed: Vec<PathBuf> = Vec::new();
     let mut results: Vec<Result<usize, ApiError>> = Vec::with_capacity(ids.len());
+    // Folders whose totals changed, and paths the index still has to catch up with (once
+    // each at the end, not once per file).
+    let mut touched = HashSet::new();
+    let mut rescan = Vec::new();
     for id in ids {
-        let m = match visible(state, user.clone(), id).await {
+        let m = match visible(&state, user.clone(), id).await {
             Ok(m) => m,
             Err(err) => {
                 results.push(Err(err));
@@ -281,122 +301,171 @@ async fn transfer(
             results.push(Err(ApiError::bad_request("It's already in that folder.")));
             continue;
         }
-        let (from, into) = (source.clone(), dir.clone());
-        match tokio::task::spawn_blocking(move || place(&from, &into, mode)).await? {
-            Ok(target) => {
-                results.push(Ok(placed.len()));
-                placed.push((m.id, source, target));
+        let done = match mode {
+            Mode::Copy => {
+                let (from, into) = (source.clone(), dir.clone());
+                tokio::task::spawn_blocking(move || copy_file(&from, &into))
+                    .await?
+                    .map(|target| (target, None))
+                    .map_err(io_error)
             }
-            Err(err) => results.push(Err(io_error(err))),
+            Mode::Move => move_item(&state, m.id, &source, &dir).await,
+        };
+        match done {
+            Ok((target, folders)) => {
+                match folders {
+                    Some(folders) => touched.extend(folders),
+                    None if mode == Mode::Move => rescan.extend([target.clone(), source]),
+                    None => rescan.push(target.clone()),
+                }
+                results.push(Ok(placed.len()));
+                placed.push(target);
+            }
+            Err(err) => results.push(Err(err)),
         }
     }
-    // Index the new files first, so moved items' favorites, hidden marks and share
-    // links can follow them before the old entries go.
-    state
-        .indexer
-        .rescan(placed.iter().map(|(_, _, t)| t.clone()).collect())
-        .await;
-    let lookups: Vec<(i64, String, String)> = placed
-        .iter()
-        .map(|(old, _, target)| {
-            (
-                *old,
-                target
-                    .parent()
-                    .map(|p| p.to_string_lossy().into_owned())
-                    .unwrap_or_default(),
-                target
-                    .file_name()
-                    .map(|n| n.to_string_lossy().into_owned())
-                    .unwrap_or_default(),
-            )
-        })
-        .collect();
-    let found = state
+    if !touched.is_empty() {
+        state
+            .db
+            .run(move |conn| scanner::refresh_folders(conn, &touched))
+            .await?;
+        state.indexer.changed();
+    }
+    state.indexer.rescan(rescan).await;
+    let found: Vec<Placed> = state
         .db
         .run(move |conn| {
-            let tx = conn.transaction()?;
-            let mut found = Vec::with_capacity(lookups.len());
-            for (old_id, folder, file) in &lookups {
-                let new: Option<(i64, i64)> = tx
-                    .query_row(
-                        "SELECT m.id, f.id FROM media m JOIN folders f ON f.id = m.folder_id
-                         WHERE f.path = ?1 AND m.name = ?2",
-                        params![folder, file],
-                        |r| Ok((r.get(0)?, r.get(1)?)),
-                    )
-                    .optional()?;
-                if mode == Mode::Move
-                    && let Some((new_id, _)) = new
-                {
-                    tx.execute(
-                        "INSERT OR IGNORE INTO favorites (user_id, media_id, created_at)
-                         SELECT user_id, ?2, created_at FROM favorites WHERE media_id = ?1",
-                        params![old_id, new_id],
-                    )?;
-                    tx.execute(
-                        "INSERT OR IGNORE INTO hidden (user_id, media_id, created_at)
-                         SELECT user_id, ?2, created_at FROM hidden WHERE media_id = ?1",
-                        params![old_id, new_id],
-                    )?;
-                    tx.execute(
-                        "UPDATE shares SET media_id = ?2 WHERE media_id = ?1",
-                        params![old_id, new_id],
-                    )?;
-                }
-                found.push((new, file.clone()));
-            }
-            tx.commit()?;
-            Ok(found)
+            let mut find = conn.prepare(
+                "SELECT m.id, f.id FROM media m JOIN folders f ON f.id = m.folder_id
+                 WHERE f.path = ?1 AND m.name = ?2",
+            )?;
+            let text = |part: Option<&OsStr>| {
+                part.map(|p| p.to_string_lossy().into_owned())
+                    .unwrap_or_default()
+            };
+            placed
+                .iter()
+                .map(|target| {
+                    let name = text(target.file_name());
+                    let folder = text(target.parent().map(Path::as_os_str));
+                    let new: Option<(i64, i64)> = find
+                        .query_row(params![folder, name], |r| Ok((r.get(0)?, r.get(1)?)))
+                        .optional()?;
+                    Ok(Placed {
+                        id: new.map(|(id, _)| id),
+                        folder_id: new.map(|(_, folder)| folder),
+                        name,
+                    })
+                })
+                .collect()
         })
         .await?;
-    if mode == Mode::Move {
-        state
-            .indexer
-            .rescan(placed.iter().map(|(_, s, _)| s.clone()).collect())
-            .await;
-    }
+    let mut found: Vec<Option<Placed>> = found.into_iter().map(Some).collect();
     Ok(results
         .into_iter()
-        .map(|r| {
-            r.map(|i| {
-                let (new, name) = &found[i];
-                Placed {
-                    id: new.map(|(id, _)| id),
-                    folder_id: new.map(|(_, folder)| folder),
-                    name: name.clone(),
-                }
-            })
-        })
+        .map(|r| r.map(|i| found[i].take().expect("one result per placed file")))
         .collect())
 }
 
-/// Copies or moves `from` into `dir` (created if needed), under a free name, keeping
-/// the modification time (the capture date falls back to it). Returns the new path.
-fn place(from: &Path, dir: &Path, mode: Mode) -> io::Result<PathBuf> {
+/// Moves one file into `dir`, and its entry in the index with it. Returns its new path
+/// and the folders whose totals changed (see [`scanner::relocate`]).
+async fn move_item(
+    state: &AppState,
+    id: i64,
+    source: &Path,
+    dir: &Path,
+) -> ApiResult<(PathBuf, Option<[i64; 2]>)> {
+    let root = state.indexer.root_of(dir);
+    // Records the move of the file to `target`.
+    let record = move |db: &Db, target: &Path, excludes: &Excludes| {
+        let Some((root_id, root)) = &root else {
+            return anyhow::Ok(None);
+        };
+        let mut conn = db.conn()?;
+        let tx = conn.transaction()?;
+        let folders = scanner::relocate(&tx, id, (*root_id, root), target, excludes)?;
+        tx.commit()?;
+        Ok(folders)
+    };
+
+    let (db, from, into, record_rename) = (
+        state.db.clone(),
+        source.to_path_buf(),
+        dir.to_path_buf(),
+        record.clone(),
+    );
+    let renamed = state
+        .indexer
+        .between_scans(move |excludes| {
+            let target = match move_into(&from, &into) {
+                Ok(target) => target,
+                Err(err) => return Ok(Err(err)),
+            };
+            match record_rename(&db, &target, excludes) {
+                Ok(folders) => Ok(Ok((target, folders))),
+                Err(err) => {
+                    let _ = std::fs::rename(&target, &from);
+                    Err(err)
+                }
+            }
+        })
+        .await?;
+    match renamed {
+        Ok(done) => return Ok(done),
+        Err(err) if err.kind() == io::ErrorKind::CrossesDevices => {}
+        Err(err) => return Err(io_error(err)),
+    }
+
+    // Another volume: copy (which can take a while, so scans may go on), then swap the
+    // original for the copy.
+    let (from, into) = (source.to_path_buf(), dir.to_path_buf());
+    let target = tokio::task::spawn_blocking(move || copy_file(&from, &into))
+        .await?
+        .map_err(io_error)?;
+    let (db, from) = (state.db.clone(), source.to_path_buf());
+    state
+        .indexer
+        .between_scans(move |excludes| {
+            match std::fs::remove_file(&from) {
+                // (Someone else removed it meanwhile: the copy is all there is.)
+                Err(err) if err.kind() != io::ErrorKind::NotFound => {
+                    let _ = std::fs::remove_file(&target);
+                    return Ok(Err(err));
+                }
+                _ => {}
+            }
+            let folders = record(&db, &target, excludes)?;
+            Ok(Ok((target, folders)))
+        })
+        .await?
+        .map_err(io_error)
+}
+
+/// Moves `from` into `dir` (created if needed) on the same volume, under a free name.
+/// Returns the new path.
+fn move_into(from: &Path, dir: &Path) -> io::Result<PathBuf> {
     let name = from
         .file_name()
         .ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))?;
     std::fs::create_dir_all(dir)?;
-    let target = crate::trash::unused_path(&dir.join(name));
-    if mode == Mode::Move {
-        match std::fs::rename(from, &target) {
-            Ok(()) => return Ok(target),
-            // Another volume: copy, then remove the original.
-            Err(err) if err.kind() == io::ErrorKind::CrossesDevices => {}
-            Err(err) => return Err(err),
-        }
-    }
+    trash::rename_to_unused(from, &dir.join(name))
+}
+
+/// Copies `from` into `dir` (created if needed), under a free name, keeping the
+/// modification time (the capture date falls back to it). Returns the new path.
+fn copy_file(from: &Path, dir: &Path) -> io::Result<PathBuf> {
+    let name = from
+        .file_name()
+        .ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))?;
     let modified = std::fs::metadata(from)?.modified()?;
+    std::fs::create_dir_all(dir)?;
+    let target = trash::create_unused(&dir.join(name))?;
     if let Err(err) = std::fs::copy(from, &target)
         .and_then(|_| std::fs::File::options().write(true).open(&target))
         .and_then(|file| file.set_modified(modified))
     {
         let _ = std::fs::remove_file(&target);
         return Err(err);
-    }
-    if mode == Mode::Move {
-        std::fs::remove_file(from)?;
     }
     Ok(target)
 }
@@ -486,10 +555,7 @@ mod tests {
             .send("GET", &format!("/api/media/{moved}"), None, Some(&admin))
             .await;
         assert_eq!(detail.body["favorite"], true);
-        let old = app
-            .send("GET", &format!("/api/media/{id}"), None, Some(&admin))
-            .await;
-        assert_eq!(old.status, StatusCode::NOT_FOUND);
+        assert_eq!(moved, id, "the entry moves along");
         let a = app.folder_id("a");
         let folder = app
             .send("GET", &format!("/api/folders/{a}"), None, Some(&admin))
@@ -541,6 +607,178 @@ mod tests {
                 .await;
             assert_eq!(response.status, StatusCode::BAD_REQUEST, "{bad}");
         }
+    }
+
+    /// Favorites and hides `id` and shares it on its own and with `other`. Returns the
+    /// links' tokens.
+    async fn mark(app: &TestApp, admin: &str, id: i64, other: i64) -> [String; 2] {
+        let favorite = app
+            .send(
+                "PUT",
+                &format!("/api/media/{id}/favorite"),
+                None,
+                Some(admin),
+            )
+            .await;
+        assert!(favorite.status.is_success());
+        let mut tokens = Vec::new();
+        for body in [json!({"media_id": id}), json!({"media_ids": [id, other]})] {
+            let share = app
+                .send("POST", "/api/shares", Some(body), Some(admin))
+                .await;
+            assert_eq!(share.status, StatusCode::CREATED, "{:?}", share.body);
+            tokens.push(share.body["token"].as_str().unwrap().to_string());
+        }
+        tokens.try_into().unwrap()
+    }
+
+    #[tokio::test]
+    async fn moves_keep_marks_and_links_wherever_they_go() {
+        // Up to the parent, into a new folder next to it or at the top, and sideways.
+        for (folder, new_folder) in [("a", ""), ("a/deep", "best"), ("", "best"), ("b", "")] {
+            let app = TestApp::new();
+            app.write_media(
+                "a/deep/x.jpg",
+                &testdata::jpeg_taken_at("2020:01:01 00:00:00"),
+            );
+            app.write_media("b/y.jpg", &testdata::jpeg_taken_at("2021:01:01 00:00:00"));
+            app.scan();
+            let admin = app.setup_admin().await;
+            let editor = app.user_session(&admin, "ed", "editor").await;
+            let (id, other) = (app.media_id("x.jpg"), app.media_id("y.jpg"));
+            let [single, picked] = mark(&app, &admin, id, other).await;
+
+            let to = json!({"folder_id": app.folder_id(folder), "new_folder": new_folder});
+            let moved = app
+                .send(
+                    "POST",
+                    &format!("/api/media/{id}/move"),
+                    Some(to),
+                    Some(&admin),
+                )
+                .await;
+            let case = format!("to {folder:?} / {new_folder:?}");
+            assert_eq!(moved.status, StatusCode::OK, "{case}: {:?}", moved.body);
+            let new = moved.body["id"].as_i64().unwrap();
+            let target = app.media_root().join(folder).join(new_folder);
+            assert!(target.join("x.jpg").is_file(), "{case}");
+            assert_eq!(
+                moved.body["folder_id"].as_i64(),
+                Some(
+                    app.folder_id(
+                        std::path::Path::new(folder)
+                            .join(new_folder)
+                            .to_str()
+                            .unwrap()
+                    )
+                )
+            );
+
+            // Finding out what the watcher's scan makes of it changes nothing.
+            for _ in 0..2 {
+                let favorites = app.send("GET", "/api/favorites", None, Some(&admin)).await;
+                assert_eq!(favorites.body["total"], 1, "{case}");
+                let link = app
+                    .send("GET", &format!("/api/s/{single}"), None, None)
+                    .await;
+                assert_eq!(link.status, StatusCode::OK, "{case}");
+                let link = app
+                    .send("GET", &format!("/api/s/{picked}/folder"), None, None)
+                    .await;
+                assert_eq!(link.body["media"]["total"], 2, "{case}: {:?}", link.body);
+                app.scan();
+            }
+
+            // Totals and search know its new place.
+            let deep = app.folder_id("a/deep");
+            let left = app
+                .send("GET", &format!("/api/folders/{deep}"), None, Some(&admin))
+                .await;
+            assert_eq!(left.body["media_count"], 0, "{case}: left its old folder");
+            if !new_folder.is_empty() {
+                let found = app
+                    .send("GET", "/api/search?q=best+x.jpg", None, Some(&admin))
+                    .await;
+                assert_eq!(found.body["media"]["total"], 1, "{case}");
+            }
+
+            // Hidden for everyone by the admin: another move doesn't reveal it.
+            app.send(
+                "PUT",
+                &format!("/api/media/{new}/hidden"),
+                None,
+                Some(&admin),
+            )
+            .await;
+            app.send(
+                "PUT",
+                "/api/auth/show-hidden",
+                Some(json!({"show": true})),
+                Some(&admin),
+            )
+            .await;
+            let hidden = app.send("GET", "/api/timeline", None, Some(&editor)).await;
+            assert_eq!(hidden.body["items"].as_array().unwrap().len(), 1, "{case}");
+            let back = app
+                .send(
+                    "POST",
+                    &format!("/api/media/{new}/move"),
+                    Some(json!({"folder_id": app.folder_id(""), "new_folder": "elsewhere"})),
+                    Some(&admin),
+                )
+                .await;
+            assert_eq!(back.status, StatusCode::OK, "{case}: {:?}", back.body);
+            let hidden = app.send("GET", "/api/timeline", None, Some(&editor)).await;
+            assert_eq!(hidden.body["items"].as_array().unwrap().len(), 1, "{case}");
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn scans_during_a_batch_lose_nothing() {
+        const COUNT: usize = 60;
+        let app = TestApp::new();
+        for i in 0..COUNT {
+            app.write_media(
+                &format!("a/p{i}.jpg"),
+                &testdata::jpeg_taken_at("2020:01:01 00:00:00"),
+            );
+        }
+        app.write_media("b/y.jpg", &testdata::jpeg_taken_at("2021:01:01 00:00:00"));
+        app.scan();
+        let admin = app.setup_admin().await;
+        let ids: Vec<i64> = (0..COUNT)
+            .map(|i| app.media_id(&format!("p{i}.jpg")))
+            .collect();
+        for id in &ids {
+            app.send(
+                "PUT",
+                &format!("/api/media/{id}/favorite"),
+                None,
+                Some(&admin),
+            )
+            .await;
+        }
+        let to = json!({"ids": ids, "folder_id": app.folder_id("b")});
+        let moving = app.send("POST", "/api/media/move", Some(to), Some(&admin));
+        let a = app.folder_id("a");
+        let rescan = format!("/api/folders/{a}/rescan");
+        let scanning = async {
+            loop {
+                app.send("POST", &rescan, None, Some(&admin)).await;
+            }
+        };
+        let moved = tokio::select! {
+            moved = moving => moved,
+            () = scanning => unreachable!(),
+        };
+        assert_eq!(moved.body["done"], COUNT, "{:?}", moved.body);
+        let favorites = app.send("GET", "/api/favorites", None, Some(&admin)).await;
+        assert_eq!(favorites.body["total"], COUNT);
+        let b = app.folder_id("b");
+        let folder = app
+            .send("GET", &format!("/api/folders/{b}"), None, Some(&admin))
+            .await;
+        assert_eq!(folder.body["media_count"], COUNT + 1);
     }
 
     #[tokio::test]

@@ -40,7 +40,10 @@ import app.pixelg.ui.components.EmptyState
 import app.pixelg.ui.components.FolderCard
 import app.pixelg.ui.components.MediaGrid
 import app.pixelg.ui.components.PagedMedia
+import app.pixelg.ui.components.SelectionBar
 import app.pixelg.ui.components.offsetPaging
+import app.pixelg.ui.components.rememberKept
+import app.pixelg.ui.components.rememberSelection
 import app.pixelg.ui.formatCount
 import app.pixelg.ui.viewer.ViewerSession
 import androidx.compose.foundation.layout.Box
@@ -76,7 +79,8 @@ fun ExploreScreen() {
                                     modifier = Modifier.padding(start = 16.dp, top = 16.dp, bottom = 4.dp),
                                 )
                                 LazyRow(contentPadding = PaddingValues(horizontal = 8.dp)) {
-                                    items(groups, key = { it.label + (it.detail ?: "") }) { group ->
+                                    // (Two cameras can have the same name once the make is left out.)
+                                    items(groups, key = { it.filter.query() }) { group ->
                                         Box(Modifier.width(140.dp)) {
                                             FolderCard(
                                                 group.label,
@@ -101,13 +105,21 @@ fun ExploreScreen() {
 fun ExploreItemsScreen(filterJson: String, title: String) {
     val nav = LocalNav.current
     val filter = remember(filterJson) { Api.json.decodeFromString(Filter.serializer(), filterJson) }
-    val paged = remember(filterJson) { PagedMedia(fetch = offsetPaging { o, l -> Library.exploreItems(filter, o, l) }) }
-    LaunchedEffect(Engine.version) { if (paged.loaded) paged.reload() }
+    val paged = rememberKept("items", filterJson) { PagedMedia(fetch = offsetPaging { o, l -> Library.exploreItems(filter, o, l) }) }
+    val selection = rememberSelection()
+    LaunchedEffect(Engine.version) { paged.catchUp() }
     Scaffold(topBar = {
-        AppBar(title, subtitle = if (paged.total >= 0) formatCount(paged.total.toLong(), "item") else null, back = true, actions = {
-            ColumnsButton(Prefs.mediaColumns, listOf(2, 3, 4, 5), Prefs::setMediaColumns)
-        })
+        if (selection.active) {
+            SelectionBar(selection, paged)
+        } else {
+            AppBar(title, subtitle = if (paged.total >= 0) formatCount(paged.total.toLong(), "item") else null, back = true, actions = {
+                ColumnsButton(Prefs.mediaColumns, listOf(2, 3, 4, 5), Prefs::setMediaColumns)
+            })
+        }
     }) { padding ->
-        MediaGrid(paged, Prefs.mediaColumns, { ViewerSession.open(nav, paged, it) }, Modifier.padding(padding))
+        MediaGrid(
+            paged, Prefs.mediaColumns, { ViewerSession.open(nav, paged, it) }, Modifier.padding(padding),
+            selection = selection,
+        )
     }
 }

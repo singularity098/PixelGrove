@@ -102,8 +102,11 @@ small folder that gets new photos (a phone's DCIM) is done before big archives. 
 To leave a folder out, put an empty `.nomedia` or `.ignore` file in it: that folder and
 everything below it disappear from PixelGrove (the files are untouched), and come back
 if you delete the file.
-If a mounted folder goes missing or empty (say a NAS share isn't mounted yet), its
-index is kept rather than wiped.
+If a mounted folder is empty or can't be read (say a NAS share isn't mounted, or its
+permissions changed), its index is kept rather than wiped, with the favorites, hidden marks
+and share links in it, and everything is back once the files are. This goes for every
+mount inside a media folder too, such as `/media/photos`. To clear one you've emptied for
+good, take its volume out of the container.
 
 ### Behind a reverse proxy
 
@@ -136,8 +139,11 @@ reach the server can create the admin account, so finish setup before exposing i
 ## Trash
 
 **Move to trash** puts an item into a hidden `.pixelgrove-trash` folder at the top of its
-media folder (same volume, so nothing is copied), mirroring where it came from. It can
-be restored from **Trash** for 30 days, then it is deleted for good. **Delete** skips the
+volume (`/media/photos`, say), so nothing is copied, mirroring where it came from; if
+PixelGrove can't write there, the trash folder goes in the nearest folder where it can.
+It can be restored from **Trash** for 30 days, then it is deleted for good. A restored item
+gets its favorites and hidden mark back (share links end when it's trashed). Hidden items
+stay out of Trash as well, for anyone who couldn't see them before. **Delete** skips the
 trash and removes the file straight away (after asking). Both need the media mounted
 read-write; on a read-only mount (`:ro`) the buttons are greyed out. Favorites are per
 user and stored only in PixelGrove's database.
@@ -149,7 +155,8 @@ pick another folder of the library from the folder tree. **New folder** in the p
 a folder to put them in (open it and add another for folders inside folders); new folders
 are only made on disk when you press Copy/Move here, so cancelling leaves nothing behind.
 The file keeps its modification time; a name that's taken gets " (2)". A moved
-item keeps its favorites, hidden mark and share links. Moving needs the item's folder
+item keeps its favorites, hidden mark and share links (also in links to several picked
+items), wherever in the library it goes. Moving needs the item's folder
 mounted read-write and copying needs a read-write destination: otherwise the options are
 greyed out (and read-only folders are marked in the folder picker).
 
