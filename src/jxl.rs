@@ -223,6 +223,10 @@ struct Runner(usize);
 
 impl Runner {
     fn new() -> Self {
+        // Fuzzing tells contained panics by thread (see `guard`), so it stays on one too.
+        if cfg!(fuzzing) {
+            return Self(1);
+        }
         Self(match rayon::current_thread_index() {
             Some(_) => 1,
             None => rayon::current_num_threads(),
