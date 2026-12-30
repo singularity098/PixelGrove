@@ -2,7 +2,7 @@
 name = "pixelg-core"
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.88"
+rust-version = "1.89"
 description = "PixelGrove's library engine for the PixelG Android app, called through JNI"
 license = "MIT"
 publish = false

@@ -199,7 +199,7 @@ impl DiskCache {
 /// Makes thumbnails for every photo that has none in the disk cache yet, newest
 /// first, in the background: after start-up and again whenever the library changes.
 /// Decoding runs in parallel (rayon) on half the cores, so browsing stays quick
-/// meanwhile; JPEG XL, which needs hundreds of megabytes per decode, one at a time.
+/// meanwhile.
 pub fn spawn_warmup(db: Db, previews: Arc<Previews>) {
     if previews.disk_cache().is_none() {
         return;
@@ -271,20 +271,16 @@ fn warm(db: &Db, previews: &Previews, pool: &rayon::ThreadPool) -> Result<()> {
     let todo: Vec<_> = photos
         .into_iter()
         .filter(|(id, path, mtime, size, _)| !disk.contains(path, &key(*id, *mtime, *size)))
-        // The server leaves JPEG XL to the browser: nothing to make.
-        .filter(|(_, path, ..)| crate::jxl::decodes() || !crate::jxl::is_jxl(path))
         .collect();
     if todo.is_empty() {
         return Ok(());
     }
     let started = std::time::Instant::now();
-    let jxl = std::sync::Mutex::new(());
     let made = AtomicU64::new(0);
     pool.install(|| {
         use rayon::prelude::*;
         todo.par_iter()
             .for_each(|(id, path, mtime, size, orientation)| {
-                let _one_at_a_time = crate::jxl::is_jxl(path).then(|| jxl.lock());
                 // `None`: small or AVIF/HEIC files that are shown as they are.
                 if let Ok(Some(jpeg)) = render(path, Variant::Thumb, orientation.unwrap_or(1)) {
                     disk.put(path, &key(*id, *mtime, *size), &jpeg);

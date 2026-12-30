@@ -46,8 +46,9 @@ locals of the database pool's threads, still alive at exit, read as a 128-byte l
   wrapped offset that could loop forever. Fixed with checked arithmetic; tests
   `jxl::tests::huge_box_size_is_rejected`, `location::tests::huge_atom_sizes_are_rejected`.
 - jxl-oxide (jxl-jbr 0.2.1) panics with an index out of bounds while rebuilding the
-  JPEG of a crafted file (`tests/fixtures/decoder-panic.jxl`). Not fixed upstream yet;
-  contained by `guard::contain`, and release builds now unwind instead of aborting.
+  JPEG of a crafted file (`tests/fixtures/decoder-panic.jxl`). Contained by
+  `guard::contain`, and release builds now unwind instead of aborting; jxl-rs has since
+  replaced jxl-oxide.
 - r2d2's connection reaper kept each dropped pool's three threads alive (a leak in
   tests and fuzz runs; the server opens one pool). `Db` turns the reaper off.
 

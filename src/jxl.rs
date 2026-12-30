@@ -1,5 +1,6 @@
-//! JPEG XL: metadata from the file's boxes and header, and decoding for PixelG's
-//! previews (browsers show JPEG XL themselves).
+//! JPEG XL: metadata from the file's boxes and header, and decoding for previews with
+//! jxl-rs, the decoder in Chrome and Firefox. Thumbnails of big photos only need the
+//! file's low frequencies (a 1/8-scale image at the start of it): the rest isn't read.
 //!
 //! A JPEG XL file is either a bare codestream or an ISO-BMFF style container whose
 //! boxes hold the codestream (`jxlc`, or `jxlp` parts), EXIF (`Exif`), XMP (`xml `)
@@ -9,12 +10,16 @@
 use std::fs::File;
 use std::io::{BufReader, Read, Seek, SeekFrom};
 use std::path::Path;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use anyhow::{Context, Result, bail};
-use jxl_oxide::{
-    EnumColourEncoding, InitializeResult, JpegReconstructionStatus, JxlImage, RenderingIntent,
+use jxl::api::{
+    AlphaMode, Event, JxlColorEncoding, JxlColorProfile, JxlColorType, JxlDataFormat, JxlDecoder,
+    JxlDecoderOptions, JxlOutputBuffer, JxlParallelRunner, JxlParallelRunnerFun, JxlPixelFormat,
+    ProfileLevel,
 };
+use rayon::prelude::*;
 
 const CONTAINER_SIGNATURE: &[u8] = b"\0\0\0\x0cJXL \r\n\x87\n";
 /// EXIF and XMP boxes are small; anything bigger is not worth reading.
@@ -22,17 +27,21 @@ const MAX_METADATA_BYTES: u64 = 4 * 1024 * 1024;
 /// The image header sits near the start of the codestream; give up after this much.
 const MAX_HEADER_BYTES: usize = 4 * 1024 * 1024;
 
-/// Whether previews decode JPEG XL. Off on the server, which leaves JPEG XL to the
-/// browser (served as the original file); PixelG turns it on, Android having no JPEG XL
-/// decoder of its own.
-static DECODE: AtomicBool = AtomicBool::new(false);
+/// How much of the file is read at a time.
+const CHUNK: usize = 128 * 1024;
+/// Pixels × channels a preview may decode: about 170 megapixels. Beyond it, the file is
+/// served as it is.
+const MAX_SAMPLES: usize = 512 << 20;
+/// Images with more pixels than this are decoded one at a time, to bound memory.
+const BIG_PIXELS: usize = 50_000_000;
+static BIG: Mutex<()> = Mutex::new(());
 
-pub fn decodes() -> bool {
-    DECODE.load(Ordering::Relaxed)
-}
+/// Whether animations get a still for the viewer too. Off on the server, where the
+/// browser plays the original; PixelG turns it on, Android having no JPEG XL decoder.
+static STILLS_ONLY: AtomicBool = AtomicBool::new(false);
 
-pub fn decode_for_previews() {
-    DECODE.store(true, Ordering::Relaxed);
+pub fn show_stills_only() {
+    STILLS_ONLY.store(true, Ordering::Relaxed);
 }
 
 pub fn is_jxl(path: &Path) -> bool {
@@ -135,83 +144,282 @@ fn unbrotli(compressed: &[u8]) -> Result<Vec<u8>> {
     Ok(out)
 }
 
+fn decoder() -> JxlDecoder {
+    let mut options = JxlDecoderOptions::default();
+    options.sample_limit = Some(MAX_SAMPLES);
+    options.max_profile_level = ProfileLevel::Main10;
+    options.alpha_mode = AlphaMode::Unpremultiplied;
+    JxlDecoder::new(options)
+}
+
 /// The image's size, upright (after its orientation is applied), from its header.
 pub fn dimensions(path: &Path) -> Option<(u32, u32)> {
-    let mut file = File::open(path).ok()?;
-    let mut uninit = JxlImage::builder().build_uninit();
-    let mut buf = vec![0u8; 64 * 1024];
-    let mut read = 0;
+    let mut input = Input::open(path).ok()?;
+    let mut decoder = decoder();
     loop {
-        let n = file.read(&mut buf).ok()?;
-        if n == 0 {
-            return None;
-        }
-        read += n;
-        uninit.feed_bytes(&buf[..n]).ok()?;
-        match uninit.try_init().ok()? {
-            InitializeResult::Initialized(image) => return Some((image.width(), image.height())),
-            InitializeResult::NeedMoreData(more) if read < MAX_HEADER_BYTES => uninit = more,
-            InitializeResult::NeedMoreData(_) => return None,
+        match input
+            .feed(|bytes| decoder.process(bytes, None, None))
+            .ok()?
+        {
+            Event::BasicInfo => {
+                let (width, height) = decoder.basic_info()?.size;
+                return Some((width.try_into().ok()?, height.try_into().ok()?));
+            }
+            Event::NeedMoreInput { .. } if input.data.len() < MAX_HEADER_BYTES => {
+                if !input.read_more().ok()? {
+                    return None;
+                }
+            }
+            _ => return None,
         }
     }
 }
 
-pub enum Decoded {
-    /// A file transcoded losslessly from JPEG: that JPEG, rebuilt (cheap to make, and
-    /// the JPEG decoder can scale it down while decoding), and the EXIF-style
-    /// orientation (1–8) its pixels need.
-    Jpeg { jpeg: Vec<u8>, orientation: u16 },
-    /// Upright RGB pixels, transparency flattened onto white.
-    Rgb {
-        width: u32,
-        height: u32,
-        data: Vec<u8>,
-    },
+/// A file read bit by bit, as the decoder asks for more.
+struct Input {
+    file: File,
+    data: Vec<u8>,
+    /// How much of `data` the decoder has taken.
+    taken: usize,
 }
 
-/// Decodes the first frame for a preview. Memory-hungry: see `Previews`, which runs
-/// one at a time.
-pub fn decode(path: &Path) -> Result<Decoded> {
-    let mut image = JxlImage::builder()
-        .open(path)
-        .map_err(|e| anyhow::anyhow!("decoding {}: {e}", path.display()))?;
-    if image.jpeg_reconstruction_status() == JpegReconstructionStatus::Available {
-        let mut jpeg = Vec::new();
-        if image.reconstruct_jpeg(&mut jpeg).is_ok() {
-            let orientation = image.image_header().metadata.orientation as u16;
-            return Ok(Decoded::Jpeg { jpeg, orientation });
+impl Input {
+    fn open(path: &Path) -> Result<Self> {
+        let mut input = Self {
+            file: File::open(path)?,
+            data: Vec::new(),
+            taken: 0,
+        };
+        input.read_more()?;
+        Ok(input)
+    }
+
+    /// Reads the next chunk; false at the end of the file.
+    fn read_more(&mut self) -> Result<bool> {
+        Ok((&mut self.file)
+            .take(CHUNK as u64)
+            .read_to_end(&mut self.data)?
+            > 0)
+    }
+
+    /// Reads the rest of the file.
+    fn read_all(&mut self) -> Result<()> {
+        self.file.read_to_end(&mut self.data)?;
+        Ok(())
+    }
+
+    fn feed<T>(&mut self, f: impl FnOnce(&mut &[u8]) -> T) -> T {
+        let mut rest = &self.data[self.taken..];
+        let result = f(&mut rest);
+        self.taken = self.data.len() - rest.len();
+        result
+    }
+}
+
+/// Spreads one image over all cores. On a rayon thread (the thumbnail warm-up, which
+/// already makes several at once) it stays on that thread: waiting there could pick up
+/// another whole image, piling up memory.
+struct Runner(usize);
+
+impl Runner {
+    fn new() -> Self {
+        Self(match rayon::current_thread_index() {
+            Some(_) => 1,
+            None => rayon::current_num_threads(),
+        })
+    }
+}
+
+impl JxlParallelRunner for Runner {
+    fn run(&mut self, num: usize, f: &JxlParallelRunnerFun<'_>) -> jxl::error::Result<()> {
+        if self.0 == 1 {
+            return (0..num).try_for_each(f);
+        }
+        (0..num).into_par_iter().with_max_len(1).try_for_each(f)
+    }
+
+    fn num_threads(&self) -> usize {
+        self.0
+    }
+}
+
+/// Upright pixels, transparency flattened onto white.
+pub struct Decoded {
+    pub width: u32,
+    pub height: u32,
+    /// 1 (grey) or 3 (RGB).
+    pub channels: usize,
+    pub data: Vec<u8>,
+    /// The pixels' colour profile, unless it's sRGB.
+    pub icc: Option<Vec<u8>>,
+}
+
+/// Decodes the first frame for a preview. `target` gives the preview's size for an
+/// image's: when a 1/8-scale image covers it, only that much detail is decoded (the
+/// pixels still come out at full size). `None`: an animation for the browser to play.
+pub fn decode(
+    path: &Path,
+    play_animations: bool,
+    target: impl Fn(u32, u32) -> (u32, u32),
+) -> Result<Option<Decoded>> {
+    let error = |e| anyhow::anyhow!("decoding {}: {e}", path.display());
+    let mut input = Input::open(path)?;
+    let mut decoder = decoder();
+    let mut runner = Runner::new();
+    loop {
+        match input
+            .feed(|bytes| decoder.process(bytes, None, Some(&mut runner)))
+            .map_err(error)?
+        {
+            Event::BasicInfo => break,
+            Event::NeedMoreInput { .. } if input.read_more()? => {}
+            _ => bail!("{} has no image header", path.display()),
         }
     }
-    image.request_color_encoding(EnumColourEncoding::srgb(RenderingIntent::Relative));
-    let render = image
-        .render_frame(0)
-        .map_err(|e| anyhow::anyhow!("decoding {}: {e}", path.display()))?;
-    let mut stream = render.stream();
-    let (width, height, channels) = (stream.width(), stream.height(), stream.channels() as usize);
-    let mut samples = vec![0u8; width as usize * height as usize * channels];
-    stream.write_to_buffer(&mut samples);
-    let data = match channels {
-        1 => samples.iter().flat_map(|&v| [v; 3]).collect(),
-        2 => samples
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .flat_map(|&[v, a]| [over_white(v, a); 3])
-            .collect(),
-        3 => samples,
-        4 => samples
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .flat_map(|&[r, g, b, a]| [r, g, b].map(|c| over_white(c, a)))
-            .collect(),
-        n => bail!("unsupported JPEG XL channel layout ({n} channels)"),
+    let info = decoder.basic_info().context("no image info")?;
+    let animated = info.animation.is_some();
+    if animated && play_animations && !STILLS_ONLY.load(Ordering::Relaxed) {
+        return Ok(None);
+    }
+    let (w, h) = info.size;
+    if w.saturating_mul(h).saturating_mul(3) > MAX_SAMPLES {
+        bail!("{} is too large: {w}×{h}", path.display());
+    }
+    let (width, height) = (u32::try_from(w)?, u32::try_from(h)?);
+    let extra = info.extra_channels.len();
+    let xyb = !info.uses_original_profile;
+    let profile = decoder.embedded_color_profile().context("no profile")?;
+    if profile.is_cmyk() {
+        bail!("{} is CMYK", path.display());
+    }
+    let gray = profile.channels() == 1;
+    // Images without transparency but with other extra channels get opaque alpha.
+    let color_type = match (gray, extra > 0) {
+        (true, false) => JxlColorType::Grayscale,
+        (true, true) => JxlColorType::GrayscaleAlpha,
+        (false, false) => JxlColorType::Rgb,
+        (false, true) => JxlColorType::Rgba,
     };
-    Ok(Decoded::Rgb {
+    decoder
+        .set_pixel_format(JxlPixelFormat {
+            color_type,
+            color_data_format: Some(JxlDataFormat::U8 { bit_depth: 8 }),
+            extra_channel_format: vec![None; extra],
+        })
+        .map_err(error)?;
+    let srgb = JxlColorProfile::Simple(JxlColorEncoding::srgb(gray));
+    let icc = decoder
+        .output_color_profile()
+        .filter(|p| !p.same_color_encoding(&srgb))
+        .and_then(|p| p.try_as_icc())
+        .map(|icc| icc.into_owned());
+
+    let _one_at_a_time =
+        (w * h > BIG_PIXELS).then(|| BIG.lock().unwrap_or_else(|poisoned| poisoned.into_inner()));
+    let samples = color_type.samples_per_pixel();
+    let mut data = vec![0u8; w * h * samples];
+    // Whether the low frequencies are enough: known once the frame's header is.
+    let mut low = None;
+    loop {
+        let mut out = [JxlOutputBuffer::new(&mut data, h, w * samples)];
+        let event = input
+            .feed(|bytes| decoder.process(bytes, Some(&mut out), Some(&mut runner)))
+            .map_err(error)?;
+        match event {
+            Event::FrameHeader => {
+                let scale = decoder
+                    .scanned_frames()
+                    .last()
+                    .and_then(|f| input.data.get(usize::try_from(f.file_offset).ok()?..))
+                    .and_then(|header| low_frequency_scale(header, xyb));
+                let (tw, th) = target(width, height);
+                let enough = !animated
+                    && extra == 0
+                    && scale.is_some_and(|s| width / s >= tw && height / s >= th);
+                low = Some(enough);
+            }
+            Event::NeedMoreInput { .. } => {
+                // Draws what's there once all low frequencies are, and nothing before.
+                if low == Some(true)
+                    && decoder
+                        .flush_pixels(&mut out, Some(&mut runner))
+                        .map_err(error)?
+                {
+                    break;
+                }
+                let before = input.data.len();
+                if low == Some(false) {
+                    input.read_all()?;
+                } else {
+                    input.read_more()?;
+                }
+                if input.data.len() == before {
+                    bail!("{} is cut short", path.display());
+                }
+            }
+            Event::FrameComplete { .. } => break,
+            Event::BasicInfo | Event::Complete => bail!("{} has no image", path.display()),
+        }
+    }
+    let (channels, data) = match samples {
+        2 => (1, flatten::<2, 1>(&data)),
+        4 => (3, flatten::<4, 3>(&data)),
+        n => (n, data),
+    };
+    Ok(Some(Decoded {
         width,
         height,
+        channels,
         data,
-    })
+        icc,
+    }))
+}
+
+/// How much smaller than the image the low frequencies of the frame starting at
+/// `header` are, or `None` for losslessly coded frames, which have none. The decoder
+/// doesn't tell, so this reads the start of the frame header (ISO/IEC 18181-1, F.2).
+fn low_frequency_scale(header: &[u8], xyb: bool) -> Option<u32> {
+    const USE_LF_FRAME: u64 = 0x20;
+    let mut pos = 0;
+    let mut bits = |n: usize| -> Option<u64> {
+        let mut value = 0;
+        for i in 0..n {
+            value |= u64::from(header.get(pos / 8)? >> (pos % 8) & 1) << i;
+            pos += 1;
+        }
+        Some(value)
+    };
+    if bits(1)? == 1 {
+        return Some(8); // all defaults
+    }
+    bits(2)?; // frame type
+    if bits(1)? == 1 {
+        return None; // modular (lossless)
+    }
+    let flags = match bits(2)? {
+        0 => 0,
+        1 => 1 + bits(4)?,
+        2 => 17 + bits(8)?,
+        _ => return None,
+    };
+    let ycbcr = !xyb && bits(1)? == 1;
+    if flags & USE_LF_FRAME != 0 {
+        return Some(8);
+    }
+    if ycbcr {
+        bits(6)?; // chroma subsampling
+    }
+    Some(8 << bits(2)?)
+}
+
+/// Puts pixels whose last sample is alpha on white, dropping the alpha.
+fn flatten<const IN: usize, const OUT: usize>(samples: &[u8]) -> Vec<u8> {
+    samples
+        .as_chunks::<IN>()
+        .0
+        .iter()
+        .flat_map(|p| -> [u8; OUT] { std::array::from_fn(|i| over_white(p[i], p[IN - 1])) })
+        .collect()
 }
 
 fn over_white(c: u8, a: u8) -> u8 {
@@ -310,19 +518,17 @@ mod tests {
         assert!(exif(&path).is_none());
     }
 
-    /// A crafted file on which the JPEG XL library panics while rebuilding the JPEG
-    /// (found by fuzzing): the preview fails, the server carries on.
+    /// A crafted file that made the decoder used before (jxl-oxide) panic, found by
+    /// fuzzing.
     #[test]
-    fn decoder_panic_is_contained() {
+    fn crafted_file_does_not_panic() {
         let dir = tempfile::tempdir().unwrap();
         let path = write(
             dir.path(),
             "a.jxl",
             include_bytes!("../tests/fixtures/decoder-panic.jxl"),
         );
-        assert!(
-            crate::preview::render_with(&path, crate::preview::Variant::Thumb, 1, true).is_err()
-        );
+        let _ = decode(&path, false, |w, h| (w, h));
     }
 
     /// A 64×48 JPEG with EXIF (camera, date, GPS, orientation 6) transcoded losslessly.
@@ -341,39 +547,67 @@ mod tests {
         assert_eq!(info.orientation, None);
     }
 
-    /// The server serves JPEG XL as it is, for the browser to show.
-    #[test]
-    fn server_previews_are_the_original() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = write(dir.path(), "a.jxl", TRANSCODED);
-        let preview = crate::preview::render_with(&path, crate::preview::Variant::Thumb, 1, false);
-        assert!(preview.unwrap().is_none());
-    }
-
     #[test]
     fn transcoded_jpeg_preview_is_upright() {
         let dir = tempfile::tempdir().unwrap();
         let path = write(dir.path(), "a.jxl", TRANSCODED);
-        let jpeg = crate::preview::render_with(&path, crate::preview::Variant::Thumb, 1, true)
+        let jpeg = crate::preview::render(&path, crate::preview::Variant::Thumb, 1)
             .unwrap()
             .expect("always converted");
         let size = imagesize::blob_size(&jpeg).unwrap();
         assert_eq!((size.width, size.height), (48, 64));
     }
 
+    /// The first 20 of 164 KB of a 2880×2880 photo: four coloured quarters. That's all
+    /// of its low frequencies, so enough for a thumbnail but not for the viewer.
+    #[test]
+    fn thumbnails_need_only_the_low_frequencies() {
+        let dir = tempfile::tempdir().unwrap();
+        let start = include_bytes!("../tests/fixtures/low-frequencies.jxl");
+        let path = write(dir.path(), "a.jxl", start);
+        let image = decode(&path, false, |_, _| (360, 360)).unwrap().unwrap();
+        assert_eq!((image.width, image.height, image.channels), (2880, 2880, 3));
+        assert!(image.icc.is_none(), "sRGB needs no profile");
+        for (x, y, colour) in [
+            (700, 700, [200, 40, 40]),
+            (2100, 700, [40, 180, 40]),
+            (700, 2100, [40, 40, 200]),
+            (2100, 2100, [220, 220, 220]),
+        ] {
+            let px = &image.data[(y * 2880 + x) * 3..][..3];
+            let near = px.iter().zip(colour).all(|(&a, b)| a.abs_diff(b) < 30);
+            assert!(near, "{px:?} at {x},{y}, not {colour:?}");
+        }
+        assert!(decode(&path, false, |_, _| (2048, 2048)).is_err());
+    }
+
+    #[test]
+    fn low_frequency_scale_from_frame_header() {
+        assert_eq!(low_frequency_scale(&[0b1], true), Some(8), "all defaults");
+        assert_eq!(low_frequency_scale(&[0b1000], true), None, "lossless");
+        // Flags 0, then 2× upsampling.
+        assert_eq!(low_frequency_scale(&[0b0100_0000], true), Some(16));
+        // YCbCr with chroma subsampling bits, no upsampling.
+        assert_eq!(
+            low_frequency_scale(&[0b1100_0000, 0b1_1111], false),
+            Some(8)
+        );
+        assert_eq!(low_frequency_scale(&[0], true), Some(8));
+        assert_eq!(low_frequency_scale(&[], true), None, "cut short");
+    }
+
     #[test]
     fn transparency_is_flattened() {
         let dir = tempfile::tempdir().unwrap();
         let path = write(dir.path(), "b.jxl", ALPHA);
-        let Decoded::Rgb {
+        let Decoded {
             width,
             height,
+            channels,
             data,
-        } = decode(&path).unwrap()
-        else {
-            panic!("not a transcoded JPEG");
-        };
-        assert_eq!((width, height), (40, 30));
+            ..
+        } = decode(&path, false, |w, h| (w, h)).unwrap().unwrap();
+        assert_eq!((width, height, channels), (40, 30, 3));
         // Left half opaque blue, right half transparent: white.
         let px = |x: usize| &data[(15 * 40 + x) * 3..][..3];
         assert!(px(5)[2] > 200 && px(5)[0] < 60, "{:?}", px(5));

@@ -9,9 +9,9 @@ An ultra-light, fast, self-hosted photo and video library written in Rust.
 - Previews are made on the fly and kept in memory: nothing is written next to your
   photos, and `/config` holds just a small database (about 20 MB for 100k files). A
   thumbnail cache on disk can be turned on if you want one (off by default).
-- Photos in JPEG, PNG, WebP, GIF, AVIF and JPEG XL (shown by the browser itself, so
-  JPEG XL needs one that supports it, such as current Firefox, Chrome or Safari; PixelG
-  decodes it on the phone); videos in MP4, M4V, MOV, WebM and MKV (MKV is repackaged on the
+- Photos in JPEG, PNG, WebP, GIF, AVIF and JPEG XL (in any browser; zooming in to full
+  resolution and playing animated JPEG XL need one that supports it, such as current
+  Firefox, Chrome or Safari, and PixelG shows its 2048 px preview); videos in MP4, M4V, MOV, WebM and MKV (MKV is repackaged on the
   fly by the server so any browser can play it, with AC-3/DTS audio converted to AAC).
 - Share a photo, a selection of photos or a folder with a link that needs no account.
 - Copy, move, trash or delete photos and videos, one at a time from the viewer or many
@@ -318,7 +318,7 @@ Apart from `PIXELGROVE_LOG` and the `PIXELGROVE_ADMIN_*` variables, the same key
 
 ## Development
 
-Requirements: Rust (stable, ≥ 1.88) and Node.js 22.
+Requirements: Rust (stable, ≥ 1.89) and Node.js 22.
 
 ```sh
 # Backend on :8080 (serves the UI from web/dist if it has been built)

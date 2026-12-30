@@ -510,8 +510,8 @@
 
   // Zooming in swaps to the original, when it may be fetched.
   const original = $derived(urls.file(item));
-  // A photo before zooming in: the large preview, or the original for GIFs and JPEG XL
-  // (see viewsOriginal) when it may be fetched.
+  // A photo before zooming in: the large preview, or the original for GIFs (see
+  // viewsOriginal) when it may be fetched.
   function still(m: MediaItem): string {
     return (viewsOriginal(m.name) && urls.file(m)) || urls.large(m);
   }

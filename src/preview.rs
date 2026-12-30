@@ -76,11 +76,6 @@ pub struct Previews {
     /// request: decoding can't be interrupted, so scrolling past (cancelled requests)
     /// mustn't make room for more of it.
     permits: Arc<Semaphore>,
-    /// JPEG XL decodes (PixelG only: see `jxl::decodes`) one at a time: each holds the
-    /// whole image in memory (a 12 megapixel photo peaks around 200-450 MB) and already
-    /// uses every core. Taken before `permits`, so a grid of them doesn't hold up other
-    /// previews.
-    jxl: Arc<Semaphore>,
     /// Makes video thumbnails, when ffmpeg is installed.
     ffmpeg: Option<crate::video::Ffmpeg>,
     /// The optional thumbnail cache on disk.
@@ -102,7 +97,6 @@ impl Previews {
         Self {
             cache: Mutex::new(SizedLru::new(cache_bytes)),
             permits: Arc::new(Semaphore::new(workers)),
-            jxl: Arc::new(Semaphore::new(1)),
             ffmpeg: None,
             disk: None,
         }
@@ -186,11 +180,6 @@ impl Previews {
         if let Some(bytes) = self.cached(&key, path) {
             return Ok(Preview::Jpeg(bytes));
         }
-        let jxl = if crate::jxl::decodes() && crate::jxl::is_jxl(path) {
-            Some(self.jxl.clone().acquire_owned().await?)
-        } else {
-            None
-        };
         let permit = self.permits.clone().acquire_owned().await?;
         // Another request may have produced it while we waited.
         if let Some(bytes) = self.cached(&key, path) {
@@ -198,7 +187,7 @@ impl Previews {
         }
         let (this, path) = (self.clone(), path.to_path_buf());
         tokio::task::spawn_blocking(move || {
-            let _permits = (permit, jxl);
+            let _permit = permit;
             let rendered = render(&path, key.variant, orientation.unwrap_or(1))?;
             // Kept even if nobody is waiting for it any more: they may scroll back.
             Ok(rendered.map_or(Preview::Original, |jpeg| {
@@ -213,66 +202,40 @@ impl Previews {
 
 /// Renders a preview as JPEG, or `None` if the original should be served instead.
 pub fn render(path: &Path, variant: Variant, orientation: u16) -> Result<Option<Vec<u8>>> {
-    render_with(path, variant, orientation, crate::jxl::decodes())
-}
-
-/// [`render`], deciding whether JPEG XL is decoded (or served as it is).
-pub(crate) fn render_with(
-    path: &Path,
-    variant: Variant,
-    orientation: u16,
-    decode_jxl: bool,
-) -> Result<Option<Vec<u8>>> {
     crate::guard::contain("preview decoder", path, || {
-        render_unguarded(path, variant, orientation, decode_jxl)
+        render_unguarded(path, variant, orientation)
     })
     .unwrap_or_else(|| bail!("decoding {} failed", path.display()))
 }
 
-fn render_unguarded(
-    path: &Path,
-    variant: Variant,
-    mut orientation: u16,
-    decode_jxl: bool,
-) -> Result<Option<Vec<u8>>> {
+fn render_unguarded(path: &Path, variant: Variant, orientation: u16) -> Result<Option<Vec<u8>>> {
     let ext = path
         .extension()
         .and_then(|e| e.to_str())
         .map(str::to_ascii_lowercase)
         .unwrap_or_default();
-    // Browsers show JPEG XL themselves (Firefox and Chrome now; Safari for longer), so
-    // the server hands them the file: decoding it here was slow and memory-hungry.
-    if ext == "jxl" && !decode_jxl {
-        return Ok(None);
-    }
     let file_size = std::fs::metadata(path)?.len();
+    let mut icc = None;
     let pixels = match ext.as_str() {
         "jpg" | "jpeg" => match embedded_preview(path, variant)? {
             Some(preview) => decode_jpeg(&preview[..], preview.len() as u64, variant)?,
             None => decode_jpeg(BufReader::new(File::open(path)?), file_size, variant)?,
         },
-        // PixelG: Android has no JPEG XL decoder, so it's always converted. Its
-        // orientation is in the image header: rendered pixels come out upright, a
-        // rebuilt JPEG needs turning.
-        "jxl" => match crate::jxl::decode(path)? {
-            crate::jxl::Decoded::Jpeg {
-                jpeg,
-                orientation: o,
-            } => {
-                orientation = o;
-                decode_jpeg(&jpeg[..], jpeg.len() as u64, variant)?
+        // Always converted: not every browser shows JPEG XL, and Android doesn't. The
+        // pixels come out upright. Animations play in the viewer, not in grids.
+        "jxl" => {
+            let play = variant == Variant::Large;
+            let Some(image) = crate::jxl::decode(path, play, |w, h| variant.target(w, h))? else {
+                return Ok(None);
+            };
+            icc = image.icc;
+            Pixels {
+                width: image.width,
+                height: image.height,
+                channels: image.channels,
+                data: image.data,
             }
-            crate::jxl::Decoded::Rgb {
-                width,
-                height,
-                data,
-            } => Pixels {
-                width,
-                height,
-                channels: 3,
-                data,
-            },
-        },
+        }
         "png" | "webp" | "gif" => {
             if file_size < SERVE_ORIGINAL_BELOW
                 && let Ok(size) = imagesize::size(path)
@@ -295,7 +258,7 @@ fn render_unguarded(
     }
     let resized = resize(pixels, width, height)?;
     let oriented = orient(resized, orientation);
-    encode_jpeg(&oriented, variant.quality()).map(Some)
+    encode_jpeg(&oriented, variant.quality(), icc.as_deref()).map(Some)
 }
 
 /// The preview JPEG a camera embedded in the EXIF data (IFD1), when it's big enough
@@ -539,7 +502,7 @@ fn orient(src: Pixels, orientation: u16) -> Pixels {
     }
 }
 
-fn encode_jpeg(pixels: &Pixels, quality: u8) -> Result<Vec<u8>> {
+fn encode_jpeg(pixels: &Pixels, quality: u8, icc: Option<&[u8]>) -> Result<Vec<u8>> {
     let (Ok(width), Ok(height)) = (u16::try_from(pixels.width), u16::try_from(pixels.height))
     else {
         bail!("preview too large to encode");
@@ -552,6 +515,9 @@ fn encode_jpeg(pixels: &Pixels, quality: u8) -> Result<Vec<u8>> {
     let mut out = Vec::with_capacity(pixels.data.len() / 8);
     let mut encoder = jpeg_encoder::Encoder::new(&mut out, quality);
     encoder.set_progressive(true);
+    if let Some(icc) = icc {
+        encoder.add_icc_profile(icc)?;
+    }
     encoder.encode(&pixels.data, width, height, color)?;
     Ok(out)
 }

@@ -34,14 +34,15 @@ decisions made while reviewing them and the plan for building v1.
 As built (M3): JPEGs are decoded at 1/2–1/8 scale straight from DCT data, which makes a
 thumbnail (shorter edge 360 px) of a 12 MP photo take ~20–30 ms uncached; the viewer
 image (longer edge 2048 px) ~230 ms. EXIF orientation is applied to previews. PNG/WebP/GIF
-are decoded fully; AVIF, JPEG XL and small files are served as-is. JPEG XL is left to
-the browser (Firefox, Chrome and Safari show it natively): converting it on the server
-took ~0.7–1.1 s per 12 MP photo, one at a time (decodes peak at ~200–450 MB), so a
-folder of them filled in slowly. PixelG still converts it with jxl-oxide (pure Rust),
-since Android has no JPEG XL decoder: files transcoded from JPEG are rebuilt as that
-JPEG and DCT-scaled, others fully decoded. Its EXIF and size come from the `Exif` box
+are decoded fully; AVIF and small files are served as-is. JPEG XL is converted by both
+the server and PixelG with jxl-rs (pure Rust, the decoder in Chrome and Firefox).
+Thumbnails of lossy JPEG XL are made from its low frequencies, a 1/8-scale image at the
+start of the file, when that's big enough (from about 9 MP for 4:3): ~50–85 ms for 12 MP
+on 4 cores, against ~60 ms for the same photo as JPEG; lossless files need a full decode
+(~120–290 ms). The colour profile is kept in the preview. An animated JPEG XL is served
+as-is to the web viewer, so it plays. Its EXIF and size come from the `Exif` box
 (Brotli-compressed or not) and the image header on both. Zooming in the viewer loads the
-original; GIFs and JPEG XL are shown from it from the start. Browse API calls take 1–4 ms at 100k files.
+original; GIFs are shown from it from the start. Browse API calls take 1–4 ms at 100k files.
 
 ### Media
 - **v1 formats:** JPEG, PNG, WebP, GIF, AVIF, JPEG XL; video MP4, WebM, MOV, MKV.

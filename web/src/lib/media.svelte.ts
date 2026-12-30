@@ -265,8 +265,7 @@ export function formatBytes(bytes: number): string {
 }
 
 /** Whether the viewer shows `name` from the original file rather than the large preview:
- *  GIFs, whose preview is a still of the first frame, and JPEG XL, which browsers show
- *  themselves (the server's preview is the file anyway, so this fetches it once). */
+ *  GIFs, whose preview is a still of the first frame. */
 export function viewsOriginal(name: string): boolean {
-  return /\.(gif|jxl)$/i.test(name);
+  return /\.gif$/i.test(name);
 }
