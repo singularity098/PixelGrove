@@ -115,6 +115,9 @@ export interface MediaUrls {
   large(m: Versioned): string;
   /** The original; null when not allowed (a share with downloads off, for photos). */
   file(m: Versioned & { kind: string }): string | null;
+  /** Every pixel, converted for browsers that can't show the original (JPEG XL); null
+   *  like `file`. */
+  full(m: Versioned & { kind: string }): string | null;
   download(m: Versioned): string | null;
   detail(id: number): string;
 }
@@ -123,6 +126,7 @@ export const libraryUrls: MediaUrls = {
   thumb: (m) => `/api/media/${m.id}/preview/thumb?v=${m.v}`,
   large: (m) => `/api/media/${m.id}/preview/large?v=${m.v}`,
   file: (m) => `/api/media/${m.id}/file?v=${m.v}`,
+  full: (m) => `/api/media/${m.id}/preview/full?v=${m.v}`,
   download: (m) => `/api/media/${m.id}/file?v=${m.v}&download=true`,
   detail: (id) => `/media/${id}`,
 };
@@ -133,6 +137,7 @@ export function shareUrls(token: string, allowDownload: boolean): MediaUrls {
     thumb: (m) => `${base}/${m.id}/preview/thumb?v=${m.v}`,
     large: (m) => `${base}/${m.id}/preview/large?v=${m.v}`,
     file: (m) => (allowDownload || m.kind === 'video' ? `${base}/${m.id}/file?v=${m.v}` : null),
+    full: (m) => (allowDownload ? `${base}/${m.id}/preview/full?v=${m.v}` : null),
     download: (m) => (allowDownload ? `${base}/${m.id}/file?v=${m.v}&download=true` : null),
     detail: (id) => `/s/${token}/media/${id}`,
   };

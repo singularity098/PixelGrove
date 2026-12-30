@@ -121,17 +121,26 @@
   // Pictures fetched ahead: the neighbours' previews and, while zoomed in, the originals
   // of this photo and its neighbours, so stepping through takes with "keep zoom" shows
   // each sharp straight away. Holding on to them lets the page show them at once.
+  let noJxl = $state(false); // this browser failed to show a JPEG XL original
+  const isJxl = (m: MediaItem) => /\.jxl$/i.test(m.name);
+  /** All of a photo's pixels: the original, or a conversion if the browser can't show it. */
+  function sharp(m: MediaItem): string | null {
+    return noJxl && isJxl(m) ? urls.full(m) : urls.file(m);
+  }
   const held = new Map<string, HTMLImageElement>();
   const loaded = new SvelteSet<string>();
   $effect(() => {
     const wanted = new Set<string>();
-    const file = item.kind === 'image' && wantOriginal && urls.file(item);
+    const jxls = new Set<string>();
+    const file = item.kind === 'image' && wantOriginal && sharp(item);
     if (file) wanted.add(file);
+    if (file && isJxl(item)) jxls.add(file);
     for (const neighbour of [items[index + 1], items[index - 1]]) {
       if (neighbour?.kind !== 'image') continue;
       wanted.add(still(neighbour));
-      const theirs = file && urls.file(neighbour);
+      const theirs = file && sharp(neighbour);
       if (theirs) wanted.add(theirs);
+      if (theirs && isJxl(neighbour)) jxls.add(theirs);
     }
     untrack(() => {
       for (const url of held.keys()) {
@@ -148,6 +157,8 @@
           if (url === file) await img.decode().catch(() => {});
           if (held.get(url) === img) loaded.add(url);
         };
+        // Runs this effect again, for the converted one.
+        if (jxls.has(url)) img.onerror = () => (noJxl = true);
         img.src = url;
       }
     });
@@ -509,7 +520,7 @@
   }
 
   // Zooming in swaps to the original, when it may be fetched.
-  const original = $derived(urls.file(item));
+  const original = $derived(item.kind === 'image' ? sharp(item) : urls.file(item));
   // A photo before zooming in: the large preview, or the original for GIFs (see
   // viewsOriginal) when it may be fetched.
   function still(m: MediaItem): string {

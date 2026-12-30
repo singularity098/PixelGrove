@@ -42,7 +42,10 @@ on 4 cores, against ~60 ms for the same photo as JPEG; lossless files need a ful
 (~120–290 ms). The colour profile is kept in the preview. An animated JPEG XL is served
 as-is to the web viewer, so it plays. Its EXIF and size come from the `Exif` box
 (Brotli-compressed or not) and the image header on both. Zooming in the viewer loads the
-original; GIFs are shown from it from the start. Browse API calls take 1–4 ms at 100k files.
+original, or for JPEG XL in browsers without it (and in PixelG) a full-size JPEG
+conversion (`preview/full`, quality 92, never in the disk cache, refused on share links
+with downloads off). PixelG draws originals in tiles, as Android can't draw a bitmap over
+100 MB, scaled down only past 1/24 of the phone's RAM (~40 MP on 4 GB). GIFs are shown from it from the start. Browse API calls take 1–4 ms at 100k files.
 
 ### Media
 - **v1 formats:** JPEG, PNG, WebP, GIF, AVIF, JPEG XL; video MP4, WebM, MOV, MKV.

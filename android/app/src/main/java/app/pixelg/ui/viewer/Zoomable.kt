@@ -9,6 +9,7 @@ import android.net.Uri
 import android.widget.ImageView
 import androidx.annotation.OptIn
 import androidx.compose.animation.core.animate
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -95,7 +96,7 @@ class ZoomCarry {
 
 /**
  * A photo that zooms (pinch, double tap) and pans. It shows the 2048 px preview, and
- * switches to the full-resolution original once zoomed in. One finger only pans while
+ * draws the full-resolution original over it once zoomed in. One finger only pans while
  * zoomed, so swiping between photos still works at normal size.
  */
 @Composable
@@ -121,12 +122,13 @@ fun ZoomableImage(
         value = Thumbnails.cached(item.id, Thumbnails.LARGE, item.trash, item.v)
         if (value == null) value = Thumbnails.load(item.id, item.kind, Thumbnails.LARGE, item.trash, item.v)
     }
-    var original by remember(item.id) { mutableStateOf<ImageBitmap?>(null) }
-    val wantOriginal = scale > 1.6f
-    LaunchedEffect(wantOriginal, item.id) {
-        if (wantOriginal && original == null && animation == null) {
-            Native.path(item.id, item.trash)?.let { original = Thumbnails.original(it) }
-        }
+    // Pages off screen let go of theirs; Thumbnails keeps the last few, for stepping back.
+    val wantOriginal = current && scale > 1.6f && animation == null
+    var original by remember(item.id, item.v, wantOriginal) {
+        mutableStateOf(if (wantOriginal) Thumbnails.cachedOriginal(item.id, item.trash, item.v) else null)
+    }
+    LaunchedEffect(wantOriginal, item.id, item.v) {
+        if (wantOriginal && original == null) original = Thumbnails.original(item.id, item.trash, item.v)
     }
 
     fun clamp(o: Offset, s: Float): Offset {
@@ -217,8 +219,8 @@ fun ZoomableImage(
                 modifier = layer,
             )
         } else {
-            val bitmap = (if (wantOriginal) original else null) ?: large ?: thumb
-            bitmap?.let { Image(it, contentDescription = item.name, contentScale = ContentScale.Fit, modifier = layer) }
+            (large ?: thumb)?.let { Image(it, contentDescription = item.name, contentScale = ContentScale.Fit, modifier = layer) }
+            original?.let { image -> Canvas(layer) { with(image) { drawFit(scale) } } }
         }
     }
 }

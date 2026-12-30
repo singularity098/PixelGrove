@@ -15,7 +15,7 @@ object Native {
     /** Calls the JSON API: three ASCII digits of status, then the body. */
     external fun request(method: String, uri: String, body: ByteArray?): ByteArray
 
-    /** A preview as JPEG; null when the app should decode the file itself; empty if gone. */
+    /** A preview ("thumb", "large" or "full") as JPEG; null when the app should decode the file itself; empty if gone. */
     external fun thumbnail(id: Long, variant: String, trash: Boolean): ByteArray?
 
     /** Keeps a preview the app decoded itself, in memory and in the disk cache. */

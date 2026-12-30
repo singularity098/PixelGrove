@@ -88,7 +88,7 @@ impl Ffmpeg {
             Variant::Thumb => {
                 "scale=w='if(gt(iw,ih),-2,min(360,iw))':h='if(gt(iw,ih),min(360,ih),-2)'"
             }
-            Variant::Large => {
+            Variant::Large | Variant::Full => {
                 "scale=w='if(gt(iw,ih),min(1280,iw),-2)':h='if(gt(iw,ih),-2,min(1280,ih))'"
             }
         };

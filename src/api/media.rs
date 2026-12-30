@@ -235,6 +235,12 @@ pub(super) async fn preview_response(
         size: file.size,
     };
     if file.kind == "video" {
+        if variant == Variant::Full {
+            return Err(ApiError::status(
+                StatusCode::NOT_FOUND,
+                "Videos have no full-size preview.",
+            ));
+        }
         // One frame, by ffmpeg; without it (or if it fails) browsers grab one themselves.
         // They tell the two apart by the status, to know whether to ask for the others.
         let no_preview = |code| ApiError::status(code, "No preview for this video.");
@@ -574,7 +580,7 @@ mod tests {
         app.scan();
         let admin = app.setup_admin().await;
         let id = app.media_id("a.jxl");
-        for variant in ["thumb", "large"] {
+        for variant in ["thumb", "large", "full"] {
             let preview = app
                 .get_raw(&format!("/api/media/{id}/preview/{variant}"), &admin, None)
                 .await;

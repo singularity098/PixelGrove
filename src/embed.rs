@@ -149,7 +149,7 @@ impl Library {
         })
     }
 
-    /// A photo's or video's preview (`variant`: "thumb" or "large"), or a trashed
+    /// A photo's or video's preview (`variant`: "thumb", "large" or "full"), or a trashed
     /// item's with `trash`. `None` if there's no such item.
     pub fn thumbnail(&self, id: i64, variant: &str, trash: bool) -> Result<Option<Thumbnail>> {
         let variant = Variant::parse(variant).context("unknown preview size")?;

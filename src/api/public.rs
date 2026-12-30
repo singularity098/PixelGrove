@@ -442,6 +442,13 @@ pub async fn preview(
     request: Request,
 ) -> ApiResult<Response> {
     let share = unlocked(&state, &token, &jar).await?;
+    // Every pixel of the photo is as good as the original.
+    if !share.allow_download && variant == "full" {
+        return Err(ApiError::status(
+            StatusCode::FORBIDDEN,
+            "Downloads are turned off for this link.",
+        ));
+    }
     let m = shared_media(&state, &share, id).await?;
     let path = m.path();
     preview_response(&state, file_ref(&m, &path), &variant, &versioned, request).await
@@ -762,12 +769,20 @@ mod tests {
         .await;
         let token = share["token"].as_str().unwrap();
         assert!(share["expires_at"].is_i64());
-        assert_eq!(
-            app.send("GET", &format!("/api/s/{token}/media/{a}/file"), None, None)
+        for path in ["file", "preview/full"] {
+            assert_eq!(
+                app.send(
+                    "GET",
+                    &format!("/api/s/{token}/media/{a}/{path}"),
+                    None,
+                    None
+                )
                 .await
                 .status,
-            StatusCode::FORBIDDEN
-        );
+                StatusCode::FORBIDDEN,
+                "{path}"
+            );
+        }
 
         // Expire it.
         let id = share["id"].as_i64().unwrap();

@@ -85,6 +85,7 @@ import app.pixelg.core.Library
 import app.pixelg.core.MediaDetail
 import app.pixelg.core.MediaItem
 import app.pixelg.core.Native
+import app.pixelg.thumbs.Thumbnails
 import app.pixelg.ui.LocalNav
 import app.pixelg.ui.ShowHidden
 import app.pixelg.ui.components.ConfirmDialog
@@ -132,6 +133,7 @@ fun ViewerScreen() {
     var confirm by remember { mutableStateOf<String?>(null) }
     val current: MediaItem? = items.getOrNull(pager.currentPage)
     val zoomCarry = remember { ZoomCarry() }
+    DisposableEffect(Unit) { onDispose { Thumbnails.clearOriginals() } }
 
     /** Steps to a neighbour, at normal size or (`keepZoom`) at the same zoom and place. */
     fun step(by: Int, keepZoom: Boolean) {

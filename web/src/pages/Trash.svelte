@@ -27,6 +27,7 @@
     thumb: (m) => `/api/trash/${m.id}/preview/thumb?v=${m.v}`,
     large: (m) => `/api/trash/${m.id}/preview/large?v=${m.v}`,
     file: (m) => `/api/trash/${m.id}/file?v=${m.v}`,
+    full: (m) => `/api/trash/${m.id}/preview/full?v=${m.v}`,
     download: () => null,
     detail: (id) => `/trash/${id}`,
   };

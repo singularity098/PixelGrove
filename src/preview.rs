@@ -25,6 +25,9 @@ pub enum Variant {
     Thumb,
     /// The viewer: the longer edge is at most this many pixels.
     Large,
+    /// Zoomed in: every pixel of a photo that browsers and Android may not decode
+    /// themselves (JPEG XL). Other formats are served as they are.
+    Full,
 }
 
 impl Variant {
@@ -32,6 +35,7 @@ impl Variant {
         match s {
             "thumb" => Some(Self::Thumb),
             "large" => Some(Self::Large),
+            "full" => Some(Self::Full),
             _ => None,
         }
     }
@@ -40,6 +44,7 @@ impl Variant {
         let scale = match self {
             Variant::Thumb => THUMB_SHORT_EDGE as f64 / width.min(height) as f64,
             Variant::Large => LARGE_LONG_EDGE as f64 / width.max(height) as f64,
+            Variant::Full => 1.0,
         };
         if scale >= 1.0 {
             return (width, height);
@@ -53,6 +58,7 @@ impl Variant {
         match self {
             Variant::Thumb => 78,
             Variant::Large => 85,
+            Variant::Full => 92,
         }
     }
 }
@@ -111,6 +117,12 @@ impl Previews {
         self.disk.as_ref()
     }
 
+    /// The disk cache, for the previews that go there: full-size ones would push out
+    /// hundreds of thumbnails each.
+    fn disk_for(&self, key: &Key) -> Option<&Arc<DiskCache>> {
+        self.disk.as_ref().filter(|_| key.variant != Variant::Full)
+    }
+
     /// A preview from memory or the disk cache, without making one.
     pub fn cached(&self, key: &Key, path: &Path) -> Option<Bytes> {
         if let Some(bytes) = self.cache.lock().unwrap().get(key) {
@@ -118,13 +130,13 @@ impl Previews {
         }
         // Disk hits stay out of the memory cache: they're memory-mapped, so the page
         // cache already keeps the busy ones in memory.
-        self.disk.as_ref()?.get(path, key)
+        self.disk_for(key)?.get(path, key)
     }
 
     /// Keeps a preview made elsewhere (the Android app makes video and HEIC thumbnails
     /// with the platform's decoders).
     pub fn store(&self, key: Key, path: &Path, jpeg: Bytes) {
-        if let Some(disk) = &self.disk {
+        if let Some(disk) = self.disk_for(&key) {
             disk.put(path, &key, &jpeg);
         }
         self.cache.lock().unwrap().put(key, jpeg);
@@ -168,7 +180,7 @@ impl Previews {
     /// Whether a preview is already in memory (or in the disk cache).
     pub fn is_cached(&self, key: &Key, path: &Path) -> bool {
         self.cache.lock().unwrap().contains(key)
-            || self.disk.as_ref().is_some_and(|d| d.contains(path, key))
+            || self.disk_for(key).is_some_and(|d| d.contains(path, key))
     }
 
     pub async fn get(
@@ -214,6 +226,9 @@ fn render_unguarded(path: &Path, variant: Variant, orientation: u16) -> Result<O
         .and_then(|e| e.to_str())
         .map(str::to_ascii_lowercase)
         .unwrap_or_default();
+    if variant == Variant::Full && ext != "jxl" {
+        return Ok(None);
+    }
     let file_size = std::fs::metadata(path)?.len();
     let mut icc = None;
     let pixels = match ext.as_str() {
@@ -224,7 +239,7 @@ fn render_unguarded(path: &Path, variant: Variant, orientation: u16) -> Result<O
         // Always converted: not every browser shows JPEG XL, and Android doesn't. The
         // pixels come out upright. Animations play in the viewer, not in grids.
         "jxl" => {
-            let play = variant == Variant::Large;
+            let play = variant != Variant::Thumb;
             let Some(image) = crate::jxl::decode(path, play, |w, h| variant.target(w, h))? else {
                 return Ok(None);
             };
@@ -258,7 +273,7 @@ fn render_unguarded(path: &Path, variant: Variant, orientation: u16) -> Result<O
     }
     let resized = resize(pixels, width, height)?;
     let oriented = orient(resized, orientation);
-    encode_jpeg(&oriented, variant.quality(), icc.as_deref()).map(Some)
+    encode_jpeg(&oriented, variant, icc.as_deref()).map(Some)
 }
 
 /// The preview JPEG a camera embedded in the EXIF data (IFD1), when it's big enough
@@ -502,7 +517,7 @@ fn orient(src: Pixels, orientation: u16) -> Pixels {
     }
 }
 
-fn encode_jpeg(pixels: &Pixels, quality: u8, icc: Option<&[u8]>) -> Result<Vec<u8>> {
+fn encode_jpeg(pixels: &Pixels, variant: Variant, icc: Option<&[u8]>) -> Result<Vec<u8>> {
     let (Ok(width), Ok(height)) = (u16::try_from(pixels.width), u16::try_from(pixels.height))
     else {
         bail!("preview too large to encode");
@@ -513,8 +528,9 @@ fn encode_jpeg(pixels: &Pixels, quality: u8, icc: Option<&[u8]>) -> Result<Vec<u
         jpeg_encoder::ColorType::Luma
     };
     let mut out = Vec::with_capacity(pixels.data.len() / 8);
-    let mut encoder = jpeg_encoder::Encoder::new(&mut out, quality);
-    encoder.set_progressive(true);
+    let mut encoder = jpeg_encoder::Encoder::new(&mut out, variant.quality());
+    // Progressive is smaller, but slow and memory-hungry at full size.
+    encoder.set_progressive(variant != Variant::Full);
     if let Some(icc) = icc {
         encoder.add_icc_profile(icc)?;
     }
@@ -761,6 +777,34 @@ mod tests {
         img.save(&path).unwrap();
         let thumb = render(&path, Variant::Thumb, 1).unwrap().unwrap();
         assert_eq!(dims(&thumb), (480, 360));
+    }
+
+    #[test]
+    fn full_size_is_only_for_jpeg_xl_and_stays_off_the_disk() {
+        let dir = tempfile::tempdir().unwrap();
+        let jpg = dir.path().join("big.jpg");
+        std::fs::write(&jpg, gradient_jpeg(4000, 3000)).unwrap();
+        assert!(render(&jpg, Variant::Full, 1).unwrap().is_none());
+
+        let jxl = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/wide.jxl");
+        let large = render(&jxl, Variant::Large, 1).unwrap().unwrap();
+        assert_eq!(dims(&large), (2048, 1024));
+        let full = render(&jxl, Variant::Full, 1).unwrap().unwrap();
+        assert_eq!(dims(&full), (3000, 1500));
+
+        let disk = DiskCache::open(&dir.path().join("cache"), 1 << 30).unwrap();
+        let previews = Previews::new(1 << 20).with_disk_cache(Some(disk));
+        for (variant, kept) in [(Variant::Large, 100), (Variant::Full, 100)] {
+            let key = Key {
+                media_id: 1,
+                variant,
+                mtime: 0,
+                size: 0,
+            };
+            previews.store(key, &jxl, Bytes::from(vec![0; 100]));
+            assert!(previews.is_cached(&key, &jxl));
+            assert_eq!(previews.disk_cache().unwrap().size(), kept);
+        }
     }
 
     #[test]

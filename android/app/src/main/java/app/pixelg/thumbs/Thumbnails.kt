@@ -14,6 +14,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import app.pixelg.core.Native
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
@@ -22,6 +23,7 @@ import java.nio.ByteBuffer
 import kotlin.coroutines.resume
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.sqrt
 
 /**
  * Loads previews for the grid and the viewer.
@@ -36,6 +38,7 @@ import kotlin.math.min
 object Thumbnails {
     const val THUMB = "thumb"
     const val LARGE = "large"
+    private const val FULL = "full"
 
     // Sized from the phone's RAM (see [init]); 96 MB held only ~140 grid thumbnails, so
     // scrolling a few screens away and back meant decoding everything again.
@@ -45,16 +48,30 @@ object Thumbnails {
         override fun sizeOf(key: String, value: ImageBitmap) = value.width * value.height * 4
     }
 
+    // Zoomed-in photos, in KB: a 32-megapixel one takes about 170 MB. Sized in [init] too.
+    private var originals = originalsCache(96 * 1024)
+    private var originalPixels = 16_000_000L
+
+    private fun originalsCache(kb: Int) = object : LruCache<String, TiledImage>(kb) {
+        override fun sizeOf(key: String, value: TiledImage) = (value.bytes / 1024).toInt().coerceAtLeast(1)
+    }
+
     /** About 1/32 of the RAM: 128 MB on a 4 GB phone, 256 MB on 8 GB (at most 384 MB). */
     fun init(context: Context) {
         val am = context.getSystemService(ActivityManager::class.java) ?: return
         if (am.isLowRamDevice) return
         val info = ActivityManager.MemoryInfo().also { am.getMemoryInfo(it) }
         memory = cache((info.totalMem / 32 / (1024 * 1024)).toInt().coerceIn(96, 384))
+        // One photo gets up to 1/24 of the RAM (about 40 megapixels on a 4 GB phone, 80 on
+        // 8 GB) before its smaller copies, and decoding briefly takes twice that.
+        originalPixels = (info.totalMem / 24 / 4).coerceAtLeast(originalPixels)
+        originals = originalsCache((info.totalMem / 14 / 1024).toInt().coerceAtLeast(96 * 1024))
     }
 
     /** Gives memory back when the system asks (in the background, or when it runs low). */
     fun trim(level: Int) {
+        @Suppress("DEPRECATION")
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) originals.evictAll()
         @Suppress("DEPRECATION")
         when {
             level >= ComponentCallbacks2.TRIM_MEMORY_COMPLETE -> memory.evictAll()
@@ -67,6 +84,9 @@ object Thumbnails {
     // A few at a time: each holds a decoder's working memory, and the engine has its
     // own limit anyway. More would only queue in there while delaying visible tiles.
     private val decoding = Dispatchers.IO.limitedParallelism(4)
+
+    // One at a time: a full-size photo takes a lot of memory to decode.
+    private val decodingOriginal = Dispatchers.IO.limitedParallelism(1)
 
     private fun key(id: Long, variant: String, trash: Boolean, v: Long) = "$id/$variant/$trash/$v"
 
@@ -130,16 +150,40 @@ object Thumbnails {
         return bitmap to heavy
     }
 
-    /** A full-resolution decode for zooming in (capped, so huge panoramas fit in memory). */
-    suspend fun original(path: String, maxEdge: Int = 4096): ImageBitmap? = withContext(Dispatchers.IO) {
-        runCatching {
-            ImageDecoder.decodeBitmap(ImageDecoder.createSource(File(path))) { decoder, info, _ ->
+    /** The original if it was zoomed into a moment ago (say, stepping back and forth). */
+    fun cachedOriginal(id: Long, trash: Boolean, v: Long): TiledImage? = originals.get(key(id, FULL, trash, v))
+
+    /**
+     * Every pixel of a photo, for zooming in; scaled down only if it wouldn't fit in the
+     * phone's memory (see [init]). The engine decodes what Android can't (JPEG XL).
+     */
+    suspend fun original(id: Long, trash: Boolean, v: Long): TiledImage? = withContext(decodingOriginal) {
+        val key = key(id, FULL, trash, v)
+        originals.get(key)?.let { return@withContext it }
+        try {
+            val jpeg = Native.thumbnail(id, FULL, trash)
+            val source = when {
+                jpeg == null -> ImageDecoder.createSource(File(Native.path(id, trash) ?: return@withContext null))
+                jpeg.isEmpty() -> return@withContext null
+                else -> ImageDecoder.createSource(ByteBuffer.wrap(jpeg))
+            }
+            ensureActive()
+            val bitmap = ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
                 val (w, h) = info.size.width to info.size.height
-                val scale = min(1.0, maxEdge.toDouble() / max(w, h))
+                val scale = min(1.0, sqrt(originalPixels.toDouble() / (w.toLong() * h)))
                 if (scale < 1.0) decoder.setTargetSize(max(1, (w * scale).toInt()), max(1, (h * scale).toInt()))
-            }.asImageBitmap()
-        }.getOrNull()
+                decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE // to cut tiles from
+            }
+            TiledImage.of(bitmap).also { originals.put(key, it) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            null // The preview stays.
+        }
     }
+
+    /** Lets go of the full-size photos, when the viewer closes. */
+    fun clearOriginals() = originals.evictAll()
 
     private suspend fun cancellable(block: (CancellationSignal) -> Bitmap): Bitmap =
         suspendCancellableCoroutine { continuation ->
@@ -152,5 +196,8 @@ object Thumbnails {
             }
         }
 
-    fun clear() = memory.evictAll()
+    fun clear() {
+        memory.evictAll()
+        originals.evictAll()
+    }
 }
