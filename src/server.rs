@@ -29,6 +29,8 @@ pub struct AppState {
     pub previews: Arc<Previews>,
     /// Location data to remove from files served through share links.
     pub locations: Arc<crate::location::Cache>,
+    /// Temporary links handed to external video players.
+    pub play_links: Arc<crate::api::PlayLinks>,
 }
 
 /// Restricts what pages may load and do: scripts and data only from this server, map

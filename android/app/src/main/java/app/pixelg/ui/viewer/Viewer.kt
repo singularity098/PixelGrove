@@ -255,8 +255,16 @@ fun ViewerScreen() {
                     IconButton(onClick = {
                         if (d != null) act { Files.share(context, d.id, d.path, d.name, d.kind) }
                     }, enabled = d != null) { Icon(Icons.Outlined.Share, "Share", tint = Color.White) }
-                    IconButton(onClick = { if (d != null) act { Files.edit(context, d.path, d.kind) } }, enabled = d != null) {
-                        Icon(Icons.Outlined.Edit, "Edit", tint = Color.White)
+                    // Videos get the player button here, and Edit in the menu: there isn't
+                    // room for both next to the name.
+                    if (item.isVideo) {
+                        IconButton(onClick = { if (d != null) act { Files.openVideo(context, d.path) } }, enabled = d != null) {
+                            Icon(Icons.AutoMirrored.Outlined.OpenInNew, "Open in video player", tint = Color.White)
+                        }
+                    } else {
+                        IconButton(onClick = { if (d != null) act { Files.edit(context, d.path, d.kind) } }, enabled = d != null) {
+                            Icon(Icons.Outlined.Edit, "Edit", tint = Color.White)
+                        }
                     }
                     IconButton(onClick = { info = true }, enabled = d != null) { Icon(Icons.Outlined.Info, "Info", tint = Color.White) }
                     Box {
@@ -266,6 +274,11 @@ fun ViewerScreen() {
                             val canChange = d?.writable == true
                             MenuEntry("Copy to folder…", Icons.Outlined.CreateNewFolder, d != null && LibraryWritable.on) { menu = false; moving = false }
                             MenuEntry("Move to folder…", Icons.AutoMirrored.Outlined.DriveFileMove, canChange) { menu = false; moving = true }
+                            if (item.isVideo) {
+                                MenuEntry("Edit", Icons.Outlined.Edit, d != null) {
+                                    menu = false; if (d != null) act { Files.edit(context, d.path, d.kind) }
+                                }
+                            }
                             MenuEntry("Open with…", Icons.AutoMirrored.Outlined.OpenInNew, d != null) {
                                 menu = false; if (d != null) act { Files.openWith(context, d.path, d.kind) }
                             }

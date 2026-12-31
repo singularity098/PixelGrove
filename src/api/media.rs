@@ -425,7 +425,7 @@ async fn serve_original(
     Ok(Response::from_parts(parts, Body::from_stream(stream)))
 }
 
-async fn serve_file(path: &Path, request: Request) -> ApiResult<Response> {
+pub(super) async fn serve_file(path: &Path, request: Request) -> ApiResult<Response> {
     let response = ServeFile::new(path).oneshot(request).await?;
     if response.status() == StatusCode::NOT_FOUND {
         return Err(ApiError::status(
@@ -434,6 +434,19 @@ async fn serve_file(path: &Path, request: Request) -> ApiResult<Response> {
         ));
     }
     Ok(response.map(Body::new))
+}
+
+/// `name` with everything but unreserved characters percent-encoded.
+pub(super) fn percent_encode(name: &str) -> String {
+    let mut encoded = String::new();
+    for byte in name.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-._~".contains(&byte) {
+            encoded.push(byte as char);
+        } else {
+            encoded.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    encoded
 }
 
 /// `Content-Disposition: attachment` with an ASCII fallback name and the real name
@@ -449,14 +462,7 @@ fn attachment(name: &str) -> HeaderValue {
             }
         })
         .collect();
-    let mut encoded = String::new();
-    for byte in name.bytes() {
-        if byte.is_ascii_alphanumeric() || b"-._~".contains(&byte) {
-            encoded.push(byte as char);
-        } else {
-            encoded.push_str(&format!("%{byte:02X}"));
-        }
-    }
+    let encoded = percent_encode(name);
     HeaderValue::from_str(&format!(
         "attachment; filename=\"{fallback}\"; filename*=UTF-8''{encoded}"
     ))

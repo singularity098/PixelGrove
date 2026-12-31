@@ -29,6 +29,7 @@ object Prefs {
         askedLocation = prefs.getBoolean("askedLocation", false)
         namesOnCovers = prefs.getBoolean("namesOnCovers", false)
         animateGrid = prefs.getBoolean("animateGrid", true)
+        videoPlayer = prefs.getString("videoPlayer", "") ?: ""
     }
 
     @set:JvmName("assignTheme")
@@ -67,6 +68,11 @@ object Prefs {
     var animateGrid by mutableStateOf(true)
         private set
 
+    /** The package videos open in with "Open in video player"; empty: ask every time. */
+    @set:JvmName("assignVideoPlayer")
+    var videoPlayer by mutableStateOf("")
+        private set
+
     fun setTheme(value: String) { theme = value; prefs.edit().putString("theme", value).apply() }
     fun setAlbumColumns(value: Int) { albumColumns = value; prefs.edit().putInt("albumColumns", value).apply() }
     fun setMediaColumns(value: Int) { mediaColumns = value; prefs.edit().putInt("mediaColumns", value).apply() }
@@ -78,6 +84,7 @@ object Prefs {
     fun setSlideSubfolders(value: Boolean) { slideSubfolders = value; prefs.edit().putBoolean("slideSubfolders", value).apply() }
     fun setNamesOnCovers(value: Boolean) { namesOnCovers = value; prefs.edit().putBoolean("namesOnCovers", value).apply() }
     fun setAnimateGrid(value: Boolean) { animateGrid = value; prefs.edit().putBoolean("animateGrid", value).apply() }
+    fun setVideoPlayer(value: String) { videoPlayer = value; prefs.edit().putString("videoPlayer", value).apply() }
 
     /** MediaStore bookkeeping for [MediaSync]. */
     var syncedGeneration: Long

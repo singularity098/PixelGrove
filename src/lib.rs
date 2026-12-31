@@ -137,6 +137,7 @@ async fn serve() -> Result<()> {
         indexer,
         login_throttle: Default::default(),
         locations: Default::default(),
+        play_links: Default::default(),
     });
     axum::serve(
         listener,

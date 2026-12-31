@@ -114,6 +114,7 @@ impl Library {
                 login_throttle: Default::default(),
                 previews: previews.clone(),
                 locations: Default::default(),
+                play_links: Default::default(),
             })
         })?;
         crate::thumbcache::spawn_warmup(db, previews);

@@ -254,6 +254,7 @@ fn app(dir: &Path) -> App {
         login_throttle: Default::default(),
         previews: Arc::new(preview::Previews::new(1 << 20)),
         locations: Default::default(),
+        play_links: Default::default(),
     };
     App {
         router: crate::server::router(state),

@@ -1,6 +1,7 @@
 <script lang="ts">
   import AboutDialog from '../components/AboutDialog.svelte';
   import { display } from '../lib/display.svelte';
+  import { player, PLAYERS, type PlayerId } from '../lib/player.svelte';
   import { post, type User } from '../lib/api';
   import { currentTheme, setTheme, THEMES } from '../theme';
 
@@ -84,6 +85,25 @@
     <input type="checkbox" checked={display.namesOnCovers} onchange={(e) => display.setNamesOnCovers(e.currentTarget.checked)} />
     Show folder names over their covers
   </label>
+  <h3>Video player</h3>
+  <p class="muted small">For the <strong>Open in video player</strong> button on videos. Remembered on this device.</p>
+  <label>
+    Player
+    <select value={player.id} onchange={(e) => player.choose(e.currentTarget.value as PlayerId)}>
+      {#each PLAYERS as p (p.id)}
+        <option value={p.id}>{p.name}</option>
+      {/each}
+    </select>
+  </label>
+  {#if player.id === 'playlist'}
+    <p class="muted small">Downloads a small file that opens in whichever app your device uses for .m3u playlists (VLC, mpv and most others can). Set that app as the default for .m3u files.</p>
+  {:else if player.id === 'custom'}
+    <label>
+      Link
+      <input value={player.template} onchange={(e) => player.setTemplate(e.currentTarget.value)} placeholder={'myplayer://open?url={encodedUrl}'} />
+    </label>
+    <p class="muted small"><code>{'{url}'}</code> is replaced with the video's address, <code>{'{encodedUrl}'}</code> with the same, URL-encoded.</p>
+  {/if}
   <button type="button" class="ghost small about" onclick={() => (about = true)}>About PixelGrove</button>
 </section>
 

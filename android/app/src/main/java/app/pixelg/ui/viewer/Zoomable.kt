@@ -47,6 +47,8 @@ import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.viewinterop.AndroidView
@@ -309,6 +311,8 @@ fun VideoPlayer(
             playWhenReady = true
         }
     }
+    // Not playing on behind an external player, or any other app.
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { player.pause() }
     // The size as displayed (Media3 applies the rotation phones record portrait videos
     // with), so it decides the orientation better than the indexed width and height.
     var videoSize by remember(item.id) { mutableStateOf<VideoSize?>(null) }

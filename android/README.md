@@ -21,7 +21,10 @@ Settings (media folders with a folder browser, rescan, library status, thumbnail
 cache). Plus, on the phone:
 
 - **Camera** button in the top bar, which opens the phone's camera app.
-- **Edit** in the viewer opens the photo or video in another app's editor.
+- **Edit** in the viewer opens the photo or video in another app's editor (for videos,
+  in the viewer menu).
+- **Open in video player** on a video starts the app picked in Settings → Video player,
+  or asks which one.
 - **Copy to folder…** and **Move to folder…** in the viewer menu (also in the web UI),
   optionally into new folders made from the picker. Favorites, hidden marks and share links follow a moved
   item. **Move to trash**, or **Delete permanently** (skipping the trash).

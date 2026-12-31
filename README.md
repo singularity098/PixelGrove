@@ -212,6 +212,28 @@ compare takes of the same shot (say, everyone's faces in a burst) without zoomin
 in again; at normal size they're greyed out. PixelG shows the same bar along with its top
 bar (tap the photo to show or hide both).
 
+## External video player
+
+**Open in video player** (the arrow out of a box, at the top of the viewer on a video)
+plays it outside PixelGrove. Pick the player under **Account → Video player**, remembered
+per device:
+
+- **Playlist file** (the default) downloads an `.m3u` that opens in whichever app your
+  computer uses for playlists: VLC, mpv, MPC-HC and most others. Make that the default app
+  for `.m3u`, and let the browser open such downloads by itself if it offers to, for one
+  click.
+- **PotPlayer**, **IINA**, **VLC** on iPhone and iPad, and **Infuse** start straight from a
+  link. A **custom link** covers other players that register one.
+
+A browser can't start a program of your choosing, hence the two ways. The player isn't
+signed in, so it gets a temporary address for that one video, which stops working after 24
+hours, when you sign out, or when the server restarts; anyone who has the address can play
+the video until then. The server must be reachable by the player at the address your
+browser uses (a sign-in page of your proxy's own in front of it would be in the way).
+
+In PixelG the same button starts the app picked under **Settings → Video player** (or asks
+each time). Share-link pages don't have the button.
+
 ## Slideshow
 
 Start a slideshow from any folder (**Slideshow** next to the folder name, also on shared

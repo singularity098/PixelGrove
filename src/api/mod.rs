@@ -9,6 +9,7 @@ mod hidden;
 mod library;
 mod media;
 mod organize;
+mod play;
 mod public;
 mod search;
 mod settings;
@@ -29,6 +30,8 @@ use axum::routing::{get, patch, post};
 use axum::{Json, Router};
 use axum_extra::extract::CookieJar;
 use serde::Serialize;
+
+pub use play::PlayLinks;
 
 use crate::auth::{Role, User};
 use crate::server::{AppState, VERSION};
@@ -82,6 +85,8 @@ pub fn router() -> Router<AppState> {
         )
         .route("/media/{id}/preview/{variant}", get(media::preview))
         .route("/media/{id}/file", get(media::file))
+        .route("/media/{id}/play-link", post(play::create))
+        .route("/play/{key}/{name}", get(play::file))
         .route(
             "/media/{id}/favorite",
             axum::routing::put(favorites::add).delete(favorites::remove),
@@ -383,6 +388,7 @@ pub mod test_support {
                 login_throttle: Default::default(),
                 previews: Arc::new(crate::preview::Previews::new(1 << 20)),
                 locations: Default::default(),
+                play_links: Default::default(),
             };
             Self {
                 router: router(state),

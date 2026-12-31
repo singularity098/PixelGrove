@@ -48,11 +48,13 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import android.os.Environment
 import app.pixelg.ui.UpdateCheck
 import app.pixelg.BuildConfig
 import app.pixelg.core.Directories
 import app.pixelg.core.Engine
+import app.pixelg.core.Files
 import app.pixelg.core.Library
 import app.pixelg.core.LibraryStatus
 import app.pixelg.core.MediaRoot
@@ -188,6 +190,30 @@ fun SettingsScreen() {
                     "Animated GIFs and WebPs move in folders and the timeline, not just when opened. Videos stay still: playing many at once would drain the battery.",
                     Prefs.animateGrid, Prefs::setAnimateGrid,
                 )
+            }
+
+            Section("Video player") {
+                var players by remember { mutableStateOf<List<Pair<String, String>>>(emptyList()) }
+                // Again on coming back, for a player just installed or removed.
+                LifecycleResumeEffect(Unit) {
+                    val job = scope.launch { players = Files.videoPlayers(context) }
+                    onPauseOrDispose { job.cancel() }
+                }
+                Text(
+                    "The app that \"Open in video player\" (on a video) starts.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                // A chosen app that has gone counts as none.
+                val chosen = Prefs.videoPlayer.takeIf { id -> players.any { it.first == id } } ?: ""
+                (listOf("" to "Ask every time") + players).forEach { (id, label) ->
+                    Row(
+                        Modifier.fillMaxWidth().clickable { Prefs.setVideoPlayer(id) }.padding(vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        RadioButton(chosen == id, { Prefs.setVideoPlayer(id) })
+                        Text(label, Modifier.weight(1f))
+                    }
+                }
             }
 
             Section("Thumbnails") {

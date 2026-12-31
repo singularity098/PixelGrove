@@ -1,6 +1,7 @@
 <script lang="ts">
   import { del, get, post, put } from '../lib/api';
   import { libraryInfo } from '../lib/library.svelte';
+  import { player } from '../lib/player.svelte';
   import { session } from '../lib/session.svelte';
   import {
     formatBytes,
@@ -493,6 +494,22 @@
     event.preventDefault();
   }
 
+  let opening = false;
+  async function openInPlayer() {
+    if (opening) return;
+    opening = true;
+    try {
+      const message = await player.open(item.id, item.name);
+      // Not two soundtracks at once.
+      stage?.querySelector('video')?.pause();
+      flash(message);
+    } catch (e) {
+      flash((e as Error).message);
+    } finally {
+      opening = false;
+    }
+  }
+
   async function copyImage() {
     if (!navigator.clipboard?.write || typeof ClipboardItem === 'undefined') {
       flash('Copying images needs a secure (HTTPS) connection.');
@@ -549,6 +566,11 @@
         <Icon name={detail?.favorite ? 'heartFilled' : 'favorite'} />
       </button>
       <button class="icon" style="order: 5" onclick={() => (sharing = true)} aria-label="Share" title="Share"><Icon name="sharing" /></button>
+    {/if}
+    {#if item.kind === 'video' && !readOnly}
+      <button class="icon" style="order: 6" onclick={openInPlayer} aria-label="Open in video player" title="Open in video player">
+        <Icon name="external" />
+      </button>
     {/if}
     <button class="icon" style="order: 8" class:on={showInfo} onclick={() => (showInfo = !showInfo)} aria-label="Info" title="Info (i)"><Icon name="info" /></button>
     <!-- Inline on wide screens; a menu behind "More" on phones. -->

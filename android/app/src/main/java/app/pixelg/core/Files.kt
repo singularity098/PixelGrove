@@ -5,6 +5,7 @@ import android.content.ClipData
 import android.content.ContentUris
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.media.MediaScannerConnection
 import android.net.Uri
 import android.provider.MediaStore
@@ -69,6 +70,39 @@ object Files {
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
         start(context, Intent.createChooser(intent, "Open with"), "No other app can open this.")
+    }
+
+    /** The apps that can play a video, as package name and label, by label. */
+    suspend fun videoPlayers(context: Context): List<Pair<String, String>> = withContext(Dispatchers.IO) {
+        val intent = Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse("content://media/external/video/media/0"), "video/*")
+        val pm = context.packageManager
+        pm.queryIntentActivities(intent, PackageManager.MATCH_DEFAULT_ONLY)
+            .map { it.activityInfo.packageName to it.activityInfo.applicationInfo.loadLabel(pm).toString() }
+            .filter { it.first != context.packageName }
+            .distinctBy { it.first }
+            .sortedBy { it.second.lowercase() }
+    }
+
+    /**
+     * "Open in video player": straight into the app picked in Settings. With none picked,
+     * or when it has been removed or can't play this file, Android asks which to use.
+     */
+    suspend fun openVideo(context: Context, path: String) {
+        val uri = uriFor(context, path, "video")
+        val intent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, mime(path, "video"))
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        val chosen = Prefs.videoPlayer
+        if (chosen.isNotEmpty()) {
+            try {
+                context.startActivity(Intent(intent).setPackage(chosen))
+                return
+            } catch (_: ActivityNotFoundException) {
+                Toast.makeText(context, "The player chosen in Settings can't open this.", Toast.LENGTH_SHORT).show()
+            }
+        }
+        start(context, Intent.createChooser(intent, "Play with"), "No app on this phone can play this.")
     }
 
     suspend fun setAs(context: Context, path: String) {
