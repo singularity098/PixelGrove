@@ -20,10 +20,14 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.ArrowDropDown
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -205,13 +209,21 @@ fun SettingsScreen() {
                 )
                 // A chosen app that has gone counts as none.
                 val chosen = Prefs.videoPlayer.takeIf { id -> players.any { it.first == id } } ?: ""
-                (listOf("" to "Ask every time") + players).forEach { (id, label) ->
-                    Row(
-                        Modifier.fillMaxWidth().clickable { Prefs.setVideoPlayer(id) }.padding(vertical = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        RadioButton(chosen == id, { Prefs.setVideoPlayer(id) })
-                        Text(label, Modifier.weight(1f))
+                val choices = listOf("" to "Ask every time") + players
+                var open by remember { mutableStateOf(false) }
+                Box {
+                    OutlinedButton(onClick = { open = true }) {
+                        Text(choices.first { it.first == chosen }.second)
+                        Icon(Icons.Outlined.ArrowDropDown, null, Modifier.padding(start = 8.dp))
+                    }
+                    DropdownMenu(open, { open = false }) {
+                        choices.forEach { (id, label) ->
+                            DropdownMenuItem(
+                                text = { Text(label) },
+                                trailingIcon = { if (id == chosen) Icon(Icons.Outlined.Check, "Selected") },
+                                onClick = { Prefs.setVideoPlayer(id); open = false },
+                            )
+                        }
                     }
                 }
             }
